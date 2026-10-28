@@ -100,3 +100,5 @@ Tests (use the project venv; Windows: `.venv\Scripts\python`):
 .venv/bin/python backend/test_auth.py     # authentication + authorization (isolated, uses a temp folder)
 .venv/bin/python backend/smoke_test.py    # end-to-end pipeline
 ```
+
+Update project documentation
