@@ -1,0 +1,120 @@
+"""Visual intelligence: figure/chart cropping and analysis (VLM when available, OCR/labels otherwise)."""
+import json
+
+import pymupdf as fitz
+
+from . import config, llm, ocr
+
+PROMPT = """Analyze this figure from a document (caption: "{caption}").
+Surrounding page text for context:
+{context}
+
+Reason step by step: identify the figure type, read axes/legends, read each value, check it against the text, then interpret what it means for the document.
+Reply as JSON with keys:
+"reasoning" [str] (your steps, incl. how values were read and any uncertainty),
+"type" (bar chart | line chart | pie chart | scatter | table image | diagram | screenshot | photo | map | other),
+"title", "description" (2-4 sentences on what it shows),
+"axes" {{"x": str, "y": str, "unit": str}} (null if not applicable),
+"series": [{{"name": str, "points": [{{"label": str, "value": number}}]}}]  (read values as precisely as possible, estimate if needed),
+"trend" (overall pattern, peaks, drops), "key_insights": [str, ...], "anomalies": [str, ...], "relevance": str (why this figure matters in the document)."""
+
+
+def _dir(doc_id):
+    return config.DATA_DIR / doc_id
+
+
+def list_figures(pages: list[dict]) -> list[dict]:
+    out = []
+    for p in pages:
+        i = 0
+        for e in p["elements"]:
+            if e["kind"] == "figure":
+                out.append({"page": p["page"], "index": i, "bbox": e["bbox"], "caption": e["text"],
+                            "vector": bool(e.get("vector"))})
+                i += 1
+    return out
+
+
+def crop_png(doc_id: str, source: str, page: int, bbox, dpi: int = 160) -> bytes:
+    d = fitz.open(_dir(doc_id) / source)
+    try:
+        p = d[page - 1]
+        r = fitz.Rect(bbox[0] - 6, bbox[1] - 6, bbox[2] + 6, bbox[3] + 6).intersect(p.rect)
+        return p.get_pixmap(dpi=dpi, clip=r).tobytes("png")
+    finally:
+        d.close()
+
+
+def compose(res: dict) -> str:
+    lines = []
+    if res.get("title") or res.get("type"):
+        lines.append(f"{res.get('type', 'figure')}: {res.get('title') or ''}".strip())
+    if res.get("caption"):
+        lines.append(f"Caption: {res['caption']}")
+    if res.get("description"):
+        lines.append(res["description"])
+    ax = res.get("axes")
+    if isinstance(ax, dict):
+        lines.append(f"Axes: x={ax.get('x')}, y={ax.get('y')} {ax.get('unit') or ''}".strip())
+    for s in res.get("series") or []:
+        try:
+            pts = ", ".join(f"{p['label']}={p['value']}" for p in s.get("points", []))
+            lines.append(f"Series {s.get('name')}: {pts}")
+        except Exception:
+            pass
+    if res.get("trend"):
+        lines.append(f"Trend: {res['trend']}")
+    for k in res.get("key_insights") or []:
+        lines.append(f"Insight: {k}")
+    if res.get("ocr_text"):
+        lines.append(f"Text in figure: {res['ocr_text'][:500]}")
+    return "\n".join(str(l) for l in lines)
+
+
+def cached(doc_id: str, page: int, idx: int) -> dict | None:
+    f = _dir(doc_id) / "visuals" / f"{page}_{idx}.json"
+    return json.loads(f.read_text()) if f.exists() else None
+
+
+def analyze(doc_id: str, source: str, fig: dict, force: bool = False) -> dict:
+    if not force:
+        c = cached(doc_id, fig["page"], fig["index"])
+        if c and (c["method"] == "vlm" or not llm.available()):
+            return c
+    png = crop_png(doc_id, source, fig["page"], fig["bbox"])
+    res = {"page": fig["page"], "index": fig["index"], "bbox": fig["bbox"], "caption": fig["caption"], "method": "basic"}
+    if llm.available():
+        from . import store
+        ctx = store.page_text(doc_id, fig["page"])[:1800]
+        data = llm.parse_json(llm.chat(PROMPT.format(caption=fig["caption"][:200], context=ctx), "Return only JSON.",
+                                       images=[png], json_mode=True, max_tokens=2200))
+        if data:
+            res.update(data)
+            res["method"] = "vlm"
+    if res["method"] == "basic":
+        text, _ = ocr.ocr_image(png)
+        res["ocr_text"] = text
+        res["type"] = "chart" if fig.get("vector") else "figure"
+        res["description"] = fig["caption"] or "Figure (connect a vision model for a full analysis)."
+    res["summary"] = compose(res)
+    d = _dir(doc_id) / "visuals"
+    d.mkdir(exist_ok=True)
+    (d / f"{fig['page']}_{fig['index']}.json").write_text(json.dumps(res))
+    return res
+
+
+def enrich_chunks(doc_id: str, source: str, chunks: list[dict], limit: int = 40) -> None:
+    """Replace figure chunk text with the visual analysis so charts become searchable."""
+    n = 0
+    for c in chunks:
+        if c["kind"] != "figure" or n >= limit:
+            continue
+        n += 1
+        try:
+            res = analyze(doc_id, source, {"page": c["page"], "index": c.get("fig_idx", 0), "bbox": c["bbox"],
+                                           "caption": c["text"] if not c["text"].startswith("[Figure") else "",
+                                           "vector": False})
+            if res.get("summary"):
+                c["text"] = res["summary"]
+        except Exception:
+            pass

@@ -1,0 +1,201 @@
+"""Filesystem-backed document store + in-memory vector index."""
+import json
+import os
+import re
+import shutil
+import threading
+import time
+import uuid
+from datetime import datetime, timezone
+
+import numpy as np
+
+from . import config, embeddings, parser, visual
+
+_lock = threading.Lock()
+_cache_lock = threading.Lock()
+_cache: dict[str, dict] = {}
+
+
+def _dir(doc_id):
+    # ids come from request bodies too; anything but our own 12-hex ids must never reach the filesystem
+    if not re.fullmatch(r"[0-9a-f]{12}", doc_id or ""):
+        return config.DATA_DIR / "_invalid"
+    return config.DATA_DIR / doc_id
+
+
+def _read_json(p):
+    for _ in range(5):  # tolerate a concurrent writer
+        try:
+            return json.loads(p.read_text())
+        except FileNotFoundError:
+            return None
+        except ValueError:
+            time.sleep(0.02)
+    return None
+
+
+def list_docs(owner: int | None = None) -> list[dict]:
+    out = [m for p in config.DATA_DIR.glob("*/meta.json") if (m := _read_json(p)) and (owner is None or m.get("owner") == owner)]
+    return sorted(out, key=lambda m: m["created"], reverse=True)
+
+
+def get_meta(doc_id: str) -> dict | None:
+    return _read_json(_dir(doc_id) / "meta.json")
+
+
+def _atomic(path, data: str):
+    tmp = path.with_name(path.name + ".tmp")
+    tmp.write_text(data)
+    os.replace(tmp, path)
+
+
+def _atomic_npy(path, arr):
+    tmp = path.with_name(path.name + ".tmp")
+    with open(tmp, "wb") as f:
+        np.save(f, arr)
+    os.replace(tmp, path)
+
+
+def _write_meta(doc_id: str, m: dict):
+    d = _dir(doc_id)
+    if not d.exists():
+        return
+    _atomic(d / "meta.json", json.dumps(m))  # readers never see a half-written file
+
+
+def _set_meta(doc_id: str, **kw):
+    with _lock:
+        m = get_meta(doc_id) or {}
+        m.update(kw)
+        _write_meta(doc_id, m)
+
+
+def create(filename: str, content: bytes, owner: int) -> dict:
+    doc_id = uuid.uuid4().hex[:12]
+    d = _dir(doc_id)
+    d.mkdir(parents=True)
+    ext = filename.rsplit(".", 1)[-1].lower() if "." in filename else "pdf"
+    (d / f"source.{ext}").write_bytes(content)
+    meta = {"id": doc_id, "owner": owner, "name": filename, "status": "processing", "stage": "Queued", "progress": 0, "num_pages": 0,
+            "size": len(content), "created": datetime.now(timezone.utc).isoformat(), "error": None,
+            "source": f"source.{ext}", "enriching": False}
+    _write_meta(doc_id, meta)
+    return meta
+
+
+def _persist(doc_id: str, pages=None, chunks=None, emb=None):
+    d = _dir(doc_id)
+    if pages is not None:
+        _atomic(d / "pages.json", json.dumps(pages))
+    if chunks is not None:
+        _atomic(d / "chunks.json", json.dumps(chunks))
+    if emb is not None:
+        _atomic_npy(d / "emb.npy", emb)
+    with _cache_lock:
+        _cache.pop(doc_id, None)
+
+
+def recover() -> None:
+    """Fix documents left half-processed by a crash or restart."""
+    for m in list_docs():
+        if m.get("status") == "processing":
+            _set_meta(m["id"], status="error", error="Processing was interrupted (server restarted). Delete and re-upload.")
+        elif m.get("enriching"):
+            _set_meta(m["id"], enriching=False, stage="Ready")
+
+
+def process(doc_id: str):
+    try:
+        meta = get_meta(doc_id)
+        d = _dir(doc_id)
+        _set_meta(doc_id, stage="Reading pages")
+        res = parser.parse_document(d / meta["source"], doc_id, d / "pages",
+                                    lambda i, n: _set_meta(doc_id, progress=round(i / n * 0.8, 2), num_pages=n,
+                                                           stage=f"Reading page {i}/{n}"))
+        _set_meta(doc_id, stage="Indexing", progress=0.9)
+        chunks = parser.build_chunks(doc_id, res["pages"])
+        emb = embeddings.embed([f"{c['section']}\n{c['text']}" for c in chunks])
+        _persist(doc_id, pages=res["pages"], chunks=chunks, emb=emb)
+        _set_meta(doc_id, status="ready", stage="Ready", progress=1, num_pages=res["num_pages"], enriching=True,
+                  embed=embeddings.signature(),
+                  stats={"chunks": len(chunks),
+                         "tables": sum(p["tables"] for p in res["pages"]),
+                         "figures": sum(p["figures"] for p in res["pages"])})
+        # Usable now; deeper AI enrichment continues in the background.
+        try:
+            _set_meta(doc_id, stage="Analysing figures")
+            visual.enrich_chunks(doc_id, meta["source"], chunks)
+            emb = embeddings.embed([f"{c['section']}\n{c['text']}" for c in chunks])
+            _persist(doc_id, chunks=chunks, emb=emb)
+            _set_meta(doc_id, stage="Building insights")
+            from . import insights
+            insights.build(doc_id)
+        except Exception as e:
+            print(f"[store] enrichment failed for {doc_id}: {type(e).__name__}: {e}", flush=True)
+        _set_meta(doc_id, enriching=False, stage="Ready")
+    except Exception as e:  # noqa
+        _set_meta(doc_id, status="error", error=str(e))
+
+
+def delete(doc_id: str):
+    with _cache_lock:
+        _cache.pop(doc_id, None)
+    shutil.rmtree(_dir(doc_id), ignore_errors=True)
+
+
+def load(doc_id: str) -> dict | None:
+    with _cache_lock:
+        if doc_id in _cache:
+            return _cache[doc_id]
+    d = _dir(doc_id)
+    if not (d / "chunks.json").exists():
+        return None
+    try:
+        chunks = json.loads((d / "chunks.json").read_text())
+        pages = json.loads((d / "pages.json").read_text())
+        emb = np.load(d / "emb.npy")
+    except (OSError, ValueError):
+        return None
+    meta = get_meta(doc_id)
+    if meta and chunks and (meta.get("embed") != embeddings.signature() or emb.shape[0] != len(chunks)):
+        # embedding model changed since indexing: rebuild vectors so retrieval stays consistent
+        emb = embeddings.embed([f"{c['section']}\n{c['text']}" for c in chunks])
+        _atomic_npy(d / "emb.npy", emb)
+        _set_meta(doc_id, embed=embeddings.signature())
+    data = {"chunks": chunks, "pages": pages, "emb": emb, "meta": get_meta(doc_id)}
+    with _cache_lock:
+        _cache[doc_id] = data
+    return data
+
+
+def page_text(doc_id: str, page: int) -> str:
+    data = load(doc_id)
+    if not data:
+        return ""
+    p = data["pages"][page - 1]
+    return "\n".join(e["text"] for e in p["elements"] if e["text"])
+
+
+def page_image(doc_id: str, page: int) -> bytes | None:
+    f = _dir(doc_id) / "pages" / f"{page}.png"
+    return f.read_bytes() if f.exists() else None
+
+
+def retrieve(question: str, doc_ids: list[str], k: int = 6) -> list[dict]:
+    docs = [(i, load(i)) for i in doc_ids]
+    docs = [(i, d) for i, d in docs if d and len(d["chunks"])]
+    if not docs:
+        return []
+    chunks = [c for _, d in docs for c in d["chunks"]]
+    mat = np.vstack([d["emb"] for _, d in docs])
+    q = embeddings.embed([question])[0]
+    hits = embeddings.search(mat, q, k)
+    out = []
+    names = {i: d["meta"]["name"] for i, d in docs}
+    for idx, score in hits:
+        c = dict(chunks[idx])
+        c["score"] = score
+        c["doc_name"] = names[c["doc_id"]]
+        out.append(c)
+    return out

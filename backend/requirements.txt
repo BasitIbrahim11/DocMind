@@ -1,0 +1,12 @@
+fastapi>=0.110,<1
+uvicorn>=0.29,<1
+python-multipart>=0.0.9
+pymupdf>=1.24.3,<2
+numpy>=1.26,<3
+pydantic>=2.6,<3
+httpx>=0.27,<1
+pillow>=10.0,<13
+argon2-cffi>=23.1,<26
+cryptography>=42
+segno>=1.6,<2
+# Optional accelerators (see requirements-optional.txt)
