@@ -10,7 +10,7 @@ from datetime import datetime, timezone
 
 import numpy as np
 
-from . import config, embeddings, parser, visual
+from . import auth, config, embeddings, parser, visual
 
 _lock = threading.Lock()
 _cache_lock = threading.Lock()
@@ -96,6 +96,36 @@ def _persist(doc_id: str, pages=None, chunks=None, emb=None):
         _cache.pop(doc_id, None)
 
 
+def _dir_bytes(d) -> int:
+    return sum(f.stat().st_size for f in d.rglob("*") if f.is_file())
+
+
+def _chunk_stats(chunks: list[dict]) -> dict:
+    return {"text_blocks": sum(1 for c in chunks if c["kind"] == "text"),
+            "indexed_pages": len({c["page"] for c in chunks if c.get("page")})}
+
+
+def backfill(m: dict) -> dict:
+    """Adds the dashboard statistics to documents indexed before they were tracked."""
+    st = m.get("stats") or {}
+    if m.get("status") != "ready" or ("text_blocks" in st and "indexed_pages" in st and "bytes" in m):
+        return m
+    kw = {}
+    if "text_blocks" not in st or "indexed_pages" not in st:
+        try:
+            kw["stats"] = {**st, **_chunk_stats(json.loads((_dir(m["id"]) / "chunks.json").read_text()))}
+        except (OSError, ValueError):
+            return m
+    if "bytes" not in m:
+        kw["bytes"] = _dir_bytes(_dir(m["id"]))
+    _set_meta(m["id"], **kw)
+    return {**m, **kw}
+
+
+def used_bytes(owner: int) -> int:
+    return sum(m.get("bytes") or m.get("size") or 0 for m in list_docs(owner))
+
+
 def recover() -> None:
     """Fix documents left half-processed by a crash or restart."""
     for m in list_docs():
@@ -121,7 +151,12 @@ def process(doc_id: str):
                   embed=embeddings.signature(),
                   stats={"chunks": len(chunks),
                          "tables": sum(p["tables"] for p in res["pages"]),
-                         "figures": sum(p["figures"] for p in res["pages"])})
+                         "figures": sum(p["figures"] for p in res["pages"]),
+                         **_chunk_stats(chunks)}, bytes=_dir_bytes(d))
+        st = get_meta(doc_id)["stats"]
+        auth.log_event(meta["owner"], "indexed", f"{meta['name']} indexed", f"{res['num_pages']} page{'s' if res['num_pages'] != 1 else ''}, {st['figures']} figure{'s' if st['figures'] != 1 else ''}")
+        if st["tables"]:
+            auth.log_event(meta["owner"], "tables", "Tables extracted", f"Found {st['tables']} table{'s' if st['tables'] != 1 else ''}")
         # Usable now; deeper AI enrichment continues in the background.
         try:
             _set_meta(doc_id, stage="Analysing figures")
@@ -131,11 +166,17 @@ def process(doc_id: str):
             _set_meta(doc_id, stage="Building insights")
             from . import insights
             insights.build(doc_id)
+            auth.log_event(meta["owner"], "summary", "Document summary generated", meta["name"])
+            if st["figures"]:
+                auth.log_event(meta["owner"], "figures", "Charts and figures analysed", f"Found {st['figures']} figure{'s' if st['figures'] != 1 else ''}")
         except Exception as e:
             print(f"[store] enrichment failed for {doc_id}: {type(e).__name__}: {e}", flush=True)
-        _set_meta(doc_id, enriching=False, stage="Ready")
+        _set_meta(doc_id, enriching=False, stage="Ready", bytes=_dir_bytes(d))
     except Exception as e:  # noqa
         _set_meta(doc_id, status="error", error=str(e))
+        m = get_meta(doc_id)
+        if m:
+            auth.log_event(m["owner"], "error", "Processing failed", m["name"])
 
 
 def delete(doc_id: str):

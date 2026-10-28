@@ -4,25 +4,28 @@ import Account from "./components/Account";
 import Ask from "./components/Ask";
 import Auth from "./components/Auth";
 import Compare from "./components/Compare";
-import Dashboard from "./components/Dashboard";
+import Dashboard, { viewDoc } from "./components/Dashboard";
+import Documents from "./components/Documents";
 import Extract from "./components/Extract";
 import Insights from "./components/Insights";
 import Settings from "./components/Settings";
+import { Bell, Search, UserMenu } from "./components/Topbar";
 import Viewer from "./components/Viewer";
 import Visuals from "./components/Visuals";
-import { api, Badge, Icon, post, setCsrf, setUnauthorizedHandler, Spinner, uploadFile } from "./components/ui";
+import { api, Icon, post, setCsrf, setUnauthorizedHandler, Spinner, uploadFile } from "./components/ui";
 
 // [key, label, icon, subtitle, adminOnly]
 const NAV = [
-  ["dashboard", "Dashboard", "home", "Overview of your document workspace"],
+  ["dashboard", "Dashboard", "home", "Your intelligent document workspace"],
+  ["documents", "Documents", "file", "Manage, view and analyse your documents"],
   ["insights", "Insights", "insights", "AI analysis, key metrics and structure"],
-  ["ask", "Ask & Reason", "chat", "Ask anything about your documents"],
+  ["ask", "Ask & Reason", "chat", "Get answers, insights, and explanations from your documents"],
   ["visuals", "Visual Intelligence", "chart", "Charts, figures and images understood"],
   ["extract", "Extract", "list", "Validated JSON from invoices and forms"],
   ["compare", "Compare", "compare", "Differences and comparison questions"],
-  ["account", "Account", "user", "Password, two-factor and signed-in devices"],
   ["settings", "Settings", "settings", "Model connection and preferences", true],
 ];
+const ACCOUNT = ["account", "Account", "user", "Password, two-factor and signed-in devices"]; // opened from the user menu
 
 export default function Home() {
   const [session, setSession] = useState({ state: "loading", user: null, recoveryLeft: 0 });
@@ -55,15 +58,29 @@ export default function Home() {
 }
 
 function Workspace({ user, recoveryLeft, onChanged, onSignedOut }) {
-  const LS = "docmind.selected." + user.id; // selections are per account
+  const LS = "docmind.selected.v2." + user.id; // selections are per account (v2: nothing is auto-selected any more)
   const [docs, setDocs] = useState([]);
   const [pending, setPending] = useState([]); // uploads in flight: {tmp, name, size, pct, error}
   const [sel, setSel] = useState([]);
   const [status, setStatus] = useState(null);
+  const [dash, setDash] = useState(null);
   const [offline, setOffline] = useState(false);
-  const [view, setView] = useState("dashboard");
+  const [view, setViewState] = useState("dashboard");
+  // every section is a history entry, so the browser's Back/Forward buttons move between sections
+  const setView = useCallback((v) => {
+    window.history.pushState({ dm: "view", view: v }, "");
+    setViewState(v); setViewer(null);
+  }, []);
+  useEffect(() => {
+    window.history.replaceState({ dm: "view", view: "dashboard" }, "");
+    const onPop = (e) => {
+      if (e.state?.dm === "view") { setViewState(e.state.view); setViewer(null); }
+      else window.history.go(1); // popped back past the workspace (e.g. into the sign-in screens): stay put
+    };
+    window.addEventListener("popstate", onPop);
+    return () => window.removeEventListener("popstate", onPop);
+  }, []);
   const [viewer, setViewer] = useState(null);
-  const known = useRef(null);
   const busy = useRef(false);
 
   useEffect(() => { try { setSel(JSON.parse(localStorage.getItem(LS) || "[]")); } catch {} }, []);
@@ -73,21 +90,11 @@ function Workspace({ user, recoveryLeft, onChanged, onSignedOut }) {
     try {
       const d = await api("/documents");
       setDocs(d); setOffline(false);
-      // every document that becomes ready is selected automatically (once), so all sections can use it
-      const ids = d.filter((x) => x.status === "ready").map((x) => x.id);
-      if (known.current === null) {
-        const stored = JSON.parse(localStorage.getItem(LS) || "null");
-        known.current = new Set(ids);
-        if (stored === null) saveSel(ids);
-        else saveSel(stored.filter((i) => d.some((x) => x.id === i)));
-      } else {
-        const fresh = ids.filter((i) => !known.current.has(i));
-        fresh.forEach((i) => known.current.add(i));
-        if (fresh.length) saveSel((s) => [...s, ...fresh]);
-        saveSel((s) => s.filter((i) => d.some((x) => x.id === i)));
-      }
+      // documents are never selected for the user; only drop selections of documents that no longer exist
+      saveSel((s) => (s.every((i) => d.some((x) => x.id === i)) ? s : s.filter((i) => d.some((x) => x.id === i))));
     } catch { setOffline(true); }
     try { setStatus(await api("/status")); } catch {}
+    try { setDash(await api("/dashboard")); } catch {}
   }, []);
 
   useEffect(() => { refresh(); }, [refresh]);
@@ -118,43 +125,51 @@ function Workspace({ user, recoveryLeft, onChanged, onSignedOut }) {
   const toggle = (id) => saveSel((s) => (s.includes(id) ? s.filter((x) => x !== id) : [...s, id]));
   const ready = docs.filter((d) => d.status === "ready");
   const selReady = sel.filter((s) => ready.some((d) => d.id === s));
-  const cur = NAV.find((n) => n[0] === view);
+  const cur = NAV.find((n) => n[0] === view) || ACCOUNT;
+  const only = (id) => saveSel([id]); // "use just this document" for the tool being opened
+  const askQuestion = (q) => { sessionStorage.setItem("docmind.q", q); setView("ask"); };
+  const storage = dash?.storage;
+  const usedPct = storage?.quota ? Math.min(100, Math.round((storage.used / storage.quota) * 100)) : 0;
+  const gb = (b) => (b >= 1073741824 ? (b / 1073741824).toFixed(1) + " GB" : (b / 1048576).toFixed(1) + " MB");
   const signOut = async () => { try { await post("/auth/logout", {}); } catch {} onSignedOut(); };
 
   return (
     <div className="shell">
       <nav className="nav">
         <div className="brand"><div className="logo">D</div><div><b>DocMind</b><small>Document Intelligence</small></div></div>
-        {NAV.filter((n) => !n[4] || user.role === "admin").map(([k, label, icon]) => (
-          <button key={k} className={"nav-item" + (view === k ? " on" : "")} onClick={() => setView(k)}>
+        {NAV.filter((n) => !n[4]).map(([k, label, icon]) => (
+          <button key={k} className={"nav-item" + (view === k ? " on" : "")} onClick={() => setView(k)} aria-current={view === k ? "page" : undefined}>
             <Icon name={icon} />{label}
           </button>
         ))}
         <div className="nav-foot">
-          <span className={"dot " + (offline ? "off" : "on")} />{offline ? "Backend offline" : "Backend online"}
+          <div><span className={"dot " + (offline ? "off" : "on")} />{offline ? "Backend offline" : "Backend online"}</div>
           <small>{status?.llm.available ? `Model: ${status.llm.model}` : "No model connected"}</small>
-          <small className="who" title={user.email}>{user.email}</small>
+          {storage && (<>
+            <small>Storage: {gb(storage.used)}{storage.quota ? ` / ${gb(storage.quota)}` : ""}</small>
+            {storage.quota > 0 && <div className="sbar" role="progressbar" aria-valuenow={usedPct} aria-valuemin={0} aria-valuemax={100} aria-label="Storage used"><i style={{ width: Math.max(usedPct, 1) + "%" }} /><span>{usedPct}%</span></div>}
+          </>)}
         </div>
       </nav>
 
       <div className="main">
         <header className="top">
-          <div><h1>{cur[1]}</h1><p>{cur[3]}</p></div>
+          <div className="top-t"><h1>{cur[1]}</h1><p>{cur[3]}</p></div>
+          <Search docs={ready} onOpenDoc={(d) => viewDoc(d.id)} onAsk={askQuestion} />
           <div className="top-r">
-            {active && <Badge tone="warn">Processing…</Badge>}
-            {selReady.length > 0 && <Badge tone="b">{selReady.length} document{selReady.length > 1 ? "s" : ""} in use</Badge>}
-            <label className="btn primary"><Icon name="upload" size={16} />Upload
-              <input type="file" hidden multiple accept=".pdf,.png,.jpg,.jpeg,.bmp,.tif,.tiff,.webp,.xps,.epub"
-                onChange={(e) => { upload([...e.target.files]); e.target.value = ""; }} /></label>
-            <button className="btn" onClick={signOut} title={"Signed in as " + user.email}><Icon name="logout" size={16} />Sign out</button>
+            {active && <span className="proc" role="status"><i />Processing…</span>}
+            <Bell events={dash?.events || []} userId={user.id} active={false} />
+            <UserMenu user={user} onAccount={() => setView("account")} onSettings={() => setView("settings")} onSignOut={signOut} />
           </div>
         </header>
         {offline && <div className="banner">Cannot reach the DocMind backend. Start it with <code>python run.py</code> — retrying automatically.</div>}
-        <div className="page">
-          {view === "dashboard" && <Dashboard docs={docs} pending={pending} sel={sel} toggle={toggle} remove={remove} upload={upload} go={setView} />}
+        <div className={"page" + (view === "ask" || view === "visuals" ? " aipage" : "")}>
+          {view === "documents" && <Documents docs={docs} pending={pending} sel={sel} toggle={toggle} remove={remove} upload={upload} go={setView} only={only} />}
+          {view === "dashboard" && <Dashboard docs={docs} pending={pending} sel={sel} toggle={toggle} remove={remove} upload={upload}
+            go={setView} only={only} openViewer={setViewer} dash={dash} maxMb={status?.max_upload_mb} />}
           {view === "insights" && <Insights ready={ready} sel={selReady} openViewer={setViewer} go={setView} />}
-          {view === "ask" && <Ask sel={selReady} go={setView} onSource={setViewer} />}
-          {view === "visuals" && <Visuals ready={ready} sel={selReady} openViewer={setViewer} go={setView} />}
+          {view === "ask" && <Ask ready={ready} sel={selReady} onSelect={saveSel} go={setView} onSource={setViewer} />}
+          {view === "visuals" && <Visuals ready={ready} sel={selReady} onSelect={saveSel} openViewer={setViewer} go={setView} />}
           {view === "extract" && <Extract ready={ready} sel={selReady} go={setView} />}
           {view === "compare" && <Compare ready={ready} sel={selReady} onSource={setViewer} go={setView} />}
           {view === "account" && <Account user={user} recoveryLeft={recoveryLeft} onChanged={onChanged} onDeleted={onSignedOut} />}

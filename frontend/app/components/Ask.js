@@ -1,5 +1,6 @@
 "use client";
 import { useEffect, useRef, useState } from "react";
+import { Art, AskBar, FeatureCards, SelectCard } from "./AiShell";
 import { Badge, Icon, post } from "./ui";
 
 const BASIS = {
@@ -95,12 +96,83 @@ export function Chat({ ask, enabled, placeholder, starters, onSource, autoPrompt
   );
 }
 
-export default function Ask({ sel, onSource, go }) {
+const FEATURES = [
+  ["chat", "#7c5cf0", "Answer questions", "Get accurate answers from your documents"],
+  ["file", "#22a06b", "Summarize content", "Quickly understand long documents"],
+  ["chart", "#3b82f6", "Analyze tables & charts", "Extract insights from data and figures"],
+];
+const PROMPTS = {
+  "Answer questions": "What are the most important insights and risks in these documents?",
+  "Summarize content": "Summarize these documents in 5 bullet points.",
+  "Analyze tables & charts": "Which tables and charts best support the main conclusions, and what do they show?",
+};
+
+export default function Ask({ ready, sel, onSelect, onSource, go }) {
+  const [q, setQ] = useState("");
+  const [msgs, setMsgs] = useState([]);
+  const [busy, setBusy] = useState(false);
+  const [hint, setHint] = useState("");
+  const end = useRef();
+  useEffect(() => { end.current?.scrollIntoView({ behavior: "smooth", block: "end" }); }, [msgs, busy]);
+  useEffect(() => { // a question sent from the search box or from Insights
+    const pre = sessionStorage.getItem("docmind.q");
+    if (!pre) return;
+    sessionStorage.removeItem("docmind.q");
+    if (sel.length) send(pre); else { setQ(pre); setHint("Select at least one document, then press Ask."); }
+  }, []); // eslint-disable-line react-hooks/exhaustive-deps
+
+  const send = async (text) => {
+    const question = (text ?? q).trim();
+    if (!question || busy) return;
+    if (!sel.length) return setHint("Select at least one document first.");
+    setHint(""); setQ(""); setBusy(true);
+    const history = msgs.reduce((h, m, i) => (m.role === "a" && msgs[i - 1] ? [...h, { q: msgs[i - 1].text, a: m.answer }] : h), []);
+    setMsgs((m) => [...m, { role: "q", text: question }]);
+    try {
+      const r = await post("/ask", { question, doc_ids: sel, history });
+      setMsgs((m) => [...m, { role: "a", ...r }]);
+      if (r.sources?.[0] && r.grounded !== false) onSource?.({ ...r.sources[0], name: r.sources[0].doc_name });
+    } catch (e) { setMsgs((m) => [...m, { role: "a", answer: "Error: " + e.message, error: true }]); }
+    setBusy(false);
+  };
+  const change = (ids) => { onSelect(ids); if (ids.length) setHint(""); };
+  const pick = (title) => (sel.length ? send(PROMPTS[title]) : setHint("Select at least one document first."));
+  const chat = msgs.length > 0;
+
   return (
-    <Chat enabled={sel.length > 0} onSource={onSource} autoPrompt go={go}
-      placeholder="Ask anything — facts, trends, risks, implications, calculations…"
-      starters={["Summarize this document in 5 bullet points", "What are the most important insights and risks?",
-        "Which chart or table best supports the main conclusion?", "What conclusions can you draw that the text doesn't say outright?"]}
-      ask={(question, history) => post("/ask", { question, doc_ids: sel, history })} />
+    <div className="ai">
+      <div className="ai-main">
+        {!chat ? (
+          <div className="ai-wrap">
+            <div className="ai-hero">
+              <div>
+                <h1>Turn your documents<br />into <em>answers.</em></h1>
+                <p>Select one or more documents from your library and get summaries, insights, or detailed explanations powered by AI.</p>
+              </div>
+              <Art src="/ask-art.png" />
+            </div>
+            <SelectCard docs={ready} value={sel} onChange={change} hint={hint} count subtitle="Choose one or more documents from your library" />
+            {ready.length === 0 && <p className="ai-empty">No documents are ready yet. <button className="ax-lnk" onClick={() => go("documents")}>Upload one</button> to get started.</p>}
+            <FeatureCards items={FEATURES} onPick={pick} />
+          </div>
+        ) : (
+          <div className="ai-wrap ai-chat">
+            <div className="ai-chat-top">
+              <SelectCard docs={ready} value={sel} onChange={change} hint={hint} count className="compact" />
+              <button className="btn" onClick={() => { setMsgs([]); setHint(""); }}><Icon name="refresh" size={15} />New conversation</button>
+            </div>
+            <div className="thread ai-thread">
+              {msgs.map((m, i) => m.role === "q"
+                ? <div key={i} className="bubble q">{m.text}</div>
+                : m.error ? <div key={i} className="bubble a err">{m.answer}</div>
+                  : <Answer key={i} m={m} onSource={onSource} onFollow={send} />)}
+              {busy && <div className="bubble a"><span className="dots"><i /><i /><i /></span> Analysing the documents…</div>}
+              <div ref={end} />
+            </div>
+          </div>
+        )}
+      </div>
+      <AskBar value={q} onChange={(v) => { setQ(v); if (hint) setHint(""); }} onSend={() => send()} busy={busy} placeholder="Ask a question about your selected document(s)…" />
+    </div>
   );
 }

@@ -67,6 +67,7 @@ class Credentials(BaseModel):
 
 class SignupReq(Credentials):
     name: str = Field(max_length=200)
+    login: bool = True  # False: only create the account; the user signs in separately
 
 
 class LoginReq(Credentials):
@@ -169,6 +170,8 @@ def signup(req: SignupReq, request: Request, response: Response):
     except PermissionError:
         raise HTTPException(403, "Signups are closed on this server.")
     auth.audit(user["id"], "signup", ip)
+    if not req.login:
+        return {"ok": True}
     return _start(request, response, user["id"])
 
 
@@ -234,6 +237,9 @@ def _send_reset(email: str) -> None:
     r = auth.reset_begin(email)
     if r:
         link = f"{config.PUBLIC_URL}/?reset={r[1]}"
+        if not auth.mail_enabled():  # no mail server: the link is shown in the terminal running DocMind
+            print(f"\n[DocMind] Password reset link for {r[0]} (valid 30 minutes):\n          {link}\n", flush=True)
+            return
         auth.send_mail(r[0], "Reset your DocMind password",
                        f"Someone asked to reset the password for this DocMind account.\n\nOpen this link within 30 minutes "
                        f"to choose a new password:\n{link}\n\nIf you didn't ask for this, ignore this email — your password "
@@ -242,8 +248,6 @@ def _send_reset(email: str) -> None:
 
 @router.post("/password/forgot", dependencies=[Depends(_client_header)])
 def forgot_password(req: EmailReq, request: Request, bg: BackgroundTasks):
-    if not auth.mail_enabled():
-        raise HTTPException(503, "Password reset by email is not configured on this server.")
     ip = client_ip(request)
     wait = auth.locked_for(f"reset:ip:{ip}")
     if wait:

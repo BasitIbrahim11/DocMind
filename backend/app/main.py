@@ -8,6 +8,7 @@ from .auth_routes import admin_user, current_user
 
 settings.load()
 auth.init()
+auth.end_all_sessions()  # a restart always lands on the sign-in page
 store.recover()
 
 app = FastAPI(title="DocMind API", version="1.0")
@@ -105,7 +106,7 @@ def status(_: dict = Depends(current_user)):
         faiss_ok = False
     ocr_engine = "rapidocr" if _has("rapidocr_onnxruntime") else ("tesseract" if _has("pytesseract") else
                                                                   ("vlm" if llm.available() else "none"))
-    return {"llm": llm.info(), "ocr": ocr_engine, "vector_backend": "faiss" if faiss_ok else "numpy"}
+    return {"llm": llm.info(), "ocr": ocr_engine, "vector_backend": "faiss" if faiss_ok else "numpy", "max_upload_mb": config.MAX_UPLOAD_MB}
 
 
 def _has(mod):
@@ -115,7 +116,60 @@ def _has(mod):
 
 @app.get("/api/documents")
 def documents(user: dict = Depends(current_user)):
-    return [_public(m) for m in store.list_docs(user["id"])]
+    return [_public(store.backfill(m)) for m in store.list_docs(user["id"])]
+
+
+def _kind(name: str) -> str:
+    e = name.rsplit(".", 1)[-1].lower() if "." in name else ""
+    return "PDF" if e == "pdf" else "TIFF" if e in ("tif", "tiff") else "Images" if e in ("png", "jpg", "jpeg", "bmp", "webp") else "Others"
+
+
+@app.get("/api/dashboard")
+def dashboard(user: dict = Depends(current_user)):
+    """Everything the dashboard charts, KPI cards, storage meter and activity feed show, for this user only."""
+    from datetime import datetime, timedelta, timezone
+    docs = [store.backfill(m) for m in store.list_docs(user["id"])]
+    ready = [d for d in docs if d.get("status") == "ready"]
+    now = datetime.now(timezone.utc)
+    day0 = (now - timedelta(days=13)).date()
+
+    def when(d):
+        return datetime.fromisoformat(d["created"])
+
+    def stat(d, k):
+        return (d.get("stats") or {}).get(k, 0)
+
+    metrics = {"documents": lambda d: 1, "pages": lambda d: stat(d, "indexed_pages"),
+               "tables": lambda d: stat(d, "tables"), "figures": lambda d: stat(d, "figures")}
+    def counted(k, d):  # documents count from upload; the other metrics only once indexing finished
+        return k == "documents" or d.get("status") == "ready"
+
+    recent = [d for d in docs if when(d) >= now - timedelta(days=7)]
+    week = {k: sum(f(d) for d in recent if counted(k, d)) for k, f in metrics.items()}
+    total = {k: sum(f(d) for d in docs if counted(k, d)) for k, f in metrics.items()}
+    series = {k: [0] * 14 for k in metrics}  # per day, oldest first, last 14 days
+    for d in docs:
+        i = (when(d).date() - day0).days
+        if 0 <= i < 14:
+            for k, f in metrics.items():
+                if counted(k, d):
+                    series[k][i] += f(d)
+    types = {"PDF": 0, "Images": 0, "TIFF": 0, "Others": 0}
+    for d in docs:
+        types[_kind(d["name"])] += 1
+    counts = [d.get("num_pages", 0) for d in ready]
+    nbins = min(8, max(5, -(-max(counts, default=0) // 5)))  # bins of 5 pages: 1-5, 6-10, ...; the last one is open-ended
+    pages = []
+    for i in range(nbins):
+        lo, hi = i * 5 + 1, i * 5 + 5
+        last = i == nbins - 1
+        pages.append({"label": f"{lo}+" if last and max(counts, default=0) > hi else f"{lo}-{hi}",
+                      "count": sum(1 for n in counts if n >= lo and (last or n <= hi))})
+    quota = config.STORAGE_QUOTA_MB * 1048576
+    return {"total": total, "week": week, "series": series, "types": types, "page_buckets": pages,
+            "content": {"pages": total["pages"], "tables": total["tables"], "figures": total["figures"]},
+            "storage": {"used": store.used_bytes(user["id"]), "quota": quota},
+            "events": auth.recent_events(user["id"], 15)}
 
 
 @app.post("/api/documents")
@@ -132,6 +186,8 @@ async def upload(bg: BackgroundTasks, file: UploadFile = File(...), user: dict =
     content = bytes(buf)
     if not content:
         raise HTTPException(400, "Empty file")
+    if config.STORAGE_QUOTA_MB and store.used_bytes(user["id"]) + len(content) > config.STORAGE_QUOTA_MB * 1048576:
+        raise HTTPException(413, "Storage is full. Delete some documents to free up space.")
     meta = store.create(file.filename, content, user["id"])
     bg.add_task(store.process, meta["id"])
     return _public(meta)
@@ -173,14 +229,18 @@ def ask(req: AskReq, user: dict = Depends(current_user)):
         raise HTTPException(400, "Select at least one document")
     for d in req.doc_ids:
         _own(d, user)
-    return qa.ask(req.question, req.doc_ids, req.top_k, _history(req.history))
+    res = qa.ask(req.question, req.doc_ids, req.top_k, _history(req.history))
+    auth.log_event(user["id"], "ask", "Q&A session", f"“{req.question[:80]}”")
+    return res
 
 
 @app.post("/api/extract")
 def extract(req: ExtractReq, user: dict = Depends(current_user)):
     _own(req.doc_id, user)
     try:
-        return ext.extract(req.doc_id, req.pages, req.schema_, req.mode)
+        res = ext.extract(req.doc_id, req.pages, req.schema_, req.mode)
+        auth.log_event(user["id"], "extract", "Data extracted", (store.get_meta(req.doc_id) or {}).get("name", ""))
+        return res
     except KeyError:
         raise HTTPException(404, "Document not ready")
 
@@ -189,7 +249,9 @@ def extract(req: ExtractReq, user: dict = Depends(current_user)):
 def compare(req: CompareReq, user: dict = Depends(current_user)):
     _own(req.a, user), _own(req.b, user)
     try:
-        return cmp.compare(req.a, req.b)
+        res = cmp.compare(req.a, req.b)
+        auth.log_event(user["id"], "compare", "Documents compared", " vs ".join((store.get_meta(i) or {}).get("name", "") for i in (req.a, req.b)))
+        return res
     except KeyError:
         raise HTTPException(404, "Document not ready")
 
@@ -255,7 +317,9 @@ def visual_image(doc_id: str, page: int, idx: int, user: dict = Depends(current_
 @app.post("/api/documents/{doc_id}/visuals/{page}/{idx}/analyze")
 def visual_analyze(doc_id: str, page: int, idx: int, user: dict = Depends(current_user)):
     src, f = _fig(doc_id, page, idx, user)
-    return visual.analyze(doc_id, src, f, force=True)
+    res = visual.analyze(doc_id, src, f, force=True)
+    auth.log_event(user["id"], "figures", "Figure analysed", f"Page {page}")
+    return res
 
 
 @app.post("/api/documents/{doc_id}/visuals/{page}/{idx}/ask")

@@ -15,6 +15,7 @@ LLM_DISABLE = os.getenv("DOCMIND_LLM_DISABLE", "0") == "1"
 EMBED_MODEL = os.getenv("DOCMIND_EMBED_MODEL", "")  # empty => built-in hashing embeddings
 RENDER_DPI = int(os.getenv("DOCMIND_RENDER_DPI", "130"))
 MAX_UPLOAD_MB = int(os.getenv("DOCMIND_MAX_UPLOAD_MB", "100"))
+STORAGE_QUOTA_MB = int(os.getenv("DOCMIND_STORAGE_QUOTA_MB", "20480"))  # per user (default 20 GB); 0 = unlimited
 MIN_EVIDENCE = float(os.getenv("DOCMIND_MIN_EVIDENCE", "0.18"))
 
 # --- Authentication ---

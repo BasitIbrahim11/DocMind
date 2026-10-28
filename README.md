@@ -50,8 +50,8 @@ Other settings: `DOCMIND_DATA`, `DOCMIND_MIN_EVIDENCE` (hallucination gate), `DO
 
 Everything sits behind sign-in. Create an account on the first screen; **the first account becomes the administrator** (only admins see Settings, which control the model endpoint and API key). Each user only ever sees their own documents.
 
-- **Passwords:** email + password, 10–128 characters, checked against a short common-password list. Stored as Argon2id hashes.
-- **Sessions:** a random token in an `HttpOnly`, `SameSite=Lax` cookie; only its hash is stored server-side, so sessions can be revoked. They expire after 7 days idle or 30 days total. Changing the password, enabling/disabling two-factor, or resetting by email signs other devices out; **Account → Signed-in devices** lists them.
+- **Passwords:** full name + email + password, 8–128 characters with at least one number and one uppercase letter, checked against a short common-password list. "Keep me signed in" at sign-in makes the session persist across browser restarts. Stored as Argon2id hashes.
+- **Sessions:** restarting the server signs everyone out. A random token in an `HttpOnly`, `SameSite=Lax` cookie; only its hash is stored server-side, so sessions can be revoked. They expire after 7 days idle or 30 days total. Changing the password, enabling/disabling two-factor, or resetting by email signs other devices out; **Account → Signed-in devices** lists them.
 - **Two-factor (TOTP):** Account → *Set up two-factor*, scan the QR code with any authenticator app. 10 one-time recovery codes are shown once. Codes can't be replayed; authenticator secrets are encrypted at rest.
 - **Password reset by email:** needs an SMTP server (below). Links are single-use, valid 30 minutes, and never reveal whether an address has an account.
 - **Abuse protection:** sign-in, 2FA, reset and signup attempts are rate-limited with temporary lockouts (per account+address, per account, and per address). Every state-changing request needs a CSRF token. Recent security events are listed under Account.
@@ -59,6 +59,7 @@ Everything sits behind sign-in. Create an account on the first screen; **the fir
 
 | Variable | Purpose |
 |---|---|
+| `DOCMIND_STORAGE_QUOTA_MB` | Per-user storage limit shown in the dashboard sidebar and enforced on upload (default 20480 = 20 GB; `0` = unlimited) |
 | `DOCMIND_ALLOW_SIGNUP=0` | Close public signup (the very first account is always allowed) |
 | `DOCMIND_SMTP_HOST`, `_PORT` (587), `_USER`, `_PASSWORD`, `_FROM`, `_STARTTLS` (1) | Enable "Forgot password?" emails (port 465 uses implicit TLS) |
 | `DOCMIND_PUBLIC_URL` | Address users open DocMind at; used in reset links (default `http://localhost:3000`) |
@@ -73,6 +74,10 @@ Notes for operators:
 - Terminate TLS in front of the UI (reverse proxy) and set `DOCMIND_COOKIE_SECURE=1`; passwords and cookies must not travel over plain HTTP outside localhost.
 - Documents uploaded before accounts existed have no owner and are not visible to anyone.
 - Without email, a forgotten password can't be reset by the user. Someone with shell access can delete that user's row in `auth.db`, after which they can sign up again (their old documents stay orphaned and invisible).
+
+## Dashboard
+
+The dashboard shows your own documents only: totals with this-week changes, the document library (list/grid, view, ask, delete), document-type / page-count / content charts, storage used vs. quota, and a recent-activity feed (uploads indexed, summaries, tables, figures, Q&A, extractions, comparisons). The top-bar search finds documents or sends a question to *Ask & Reason* (`Ctrl+K`); the bell lists recent activity. `GET /api/dashboard` serves these numbers.
 
 ## Features
 

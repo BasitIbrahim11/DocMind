@@ -402,15 +402,47 @@ def test_password_reset_by_email():
     assert len(MAILS) == 3  # per-account cap stops mail flooding without telling the caller
 
 
-def test_reset_is_disabled_without_smtp():
+def test_reset_link_is_printed_to_the_terminal_without_smtp(capsys=None):
+    import contextlib, io
     old = config.SMTP_HOST
     config.SMTP_HOST = ""
     try:
         c = new_client()
-        assert c.get("/api/auth/config").json()["reset_enabled"] is False
-        assert c.post("/api/auth/password/forgot", json={"email": "x@example.com"}).status_code == 503
+        signup(c, "terminal@example.com")
+        buf = io.StringIO()
+        with contextlib.redirect_stdout(buf):
+            assert c.post("/api/auth/password/forgot", json={"email": "terminal@example.com"}).status_code == 200
+            assert c.post("/api/auth/password/forgot", json={"email": "nobody@example.com"}).status_code == 200
+        out = buf.getvalue()
+        assert out.count("/?reset=") == 1 and "terminal@example.com" in out  # only existing accounts get a link
+        assert "nobody@example.com" not in out
+        token = out.split("/?reset=")[1].split()[0]
+        assert c.post("/api/auth/password/reset", json={"token": token, "password": "Brand-New-Pass9"}).status_code == 200
     finally:
         config.SMTP_HOST = old
+
+
+def test_dashboard_reports_only_the_callers_data_and_enforces_storage_quota():
+    a, b = new_client(), new_client()
+    signup(a, "dash-a@example.com"), signup(b, "dash-b@example.com")
+    assert a.get("/api/dashboard").status_code == 200 and new_client().get("/api/dashboard").status_code == 401
+    doc = a.post("/api/documents", files={"file": ("t.pdf", pdf_bytes(), "application/pdf")}).json()["id"]
+    d = a.get("/api/dashboard").json()  # the upload is processed before the test client returns
+    assert d["total"]["documents"] == 1 and d["types"]["PDF"] == 1 and sum(x["count"] for x in d["page_buckets"]) == 1
+    assert d["total"]["pages"] >= 1 and d["storage"]["used"] > 0 and d["week"]["documents"] == 1 and sum(d["series"]["documents"]) == 1
+    assert any(e["kind"] == "indexed" for e in d["events"])
+    row = a.get("/api/documents").json()[0]
+    assert {"indexed_pages", "text_blocks"} <= set(row["stats"])
+    other = b.get("/api/dashboard").json()
+    assert other["total"]["documents"] == 0 and other["events"] == [] and other["storage"]["used"] == 0
+    old = config.STORAGE_QUOTA_MB
+    config.STORAGE_QUOTA_MB = 1  # 1 MB: the next upload no longer fits
+    try:
+        assert a.post("/api/documents", files={"file": ("big.pdf", pdf_bytes() + b"0" * 1_100_000, "application/pdf")}).status_code == 413
+    finally:
+        config.STORAGE_QUOTA_MB = old
+    a.post("/api/ask", json={"question": "What is this?", "doc_ids": [doc]})
+    assert any(e["kind"] == "ask" for e in a.get("/api/dashboard").json()["events"])
 
 
 def test_signup_can_be_closed_but_first_account_always_works():

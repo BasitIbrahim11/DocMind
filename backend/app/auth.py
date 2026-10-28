@@ -71,6 +71,10 @@ CREATE TABLE IF NOT EXISTS throttle(
 CREATE TABLE IF NOT EXISTS audit(
   id INTEGER PRIMARY KEY AUTOINCREMENT, user_id INTEGER, event TEXT NOT NULL, ip TEXT, ts REAL NOT NULL);
 CREATE INDEX IF NOT EXISTS audit_user ON audit(user_id, ts);
+CREATE TABLE IF NOT EXISTS events(
+  id INTEGER PRIMARY KEY AUTOINCREMENT, user_id INTEGER NOT NULL REFERENCES users(id) ON DELETE CASCADE,
+  kind TEXT NOT NULL, title TEXT NOT NULL, detail TEXT NOT NULL DEFAULT '', ts REAL NOT NULL);
+CREATE INDEX IF NOT EXISTS events_user ON events(user_id, id);
 """
 
 
@@ -106,6 +110,12 @@ def init() -> None:
     purge()
 
 
+def end_all_sessions() -> None:
+    """Signs everyone out. Called once at server start so every restart returns to the sign-in page."""
+    with _db() as c:
+        c.execute("DELETE FROM sessions")
+
+
 def purge() -> None:
     now = time.time()
     with _db() as c:
@@ -113,6 +123,7 @@ def purge() -> None:
         c.execute("DELETE FROM tokens WHERE expires_at<?", (now,))
         c.execute("DELETE FROM throttle WHERE locked_until<? AND window_start<?", (now, now - 7200))
         c.execute("DELETE FROM audit WHERE ts<?", (now - 90 * 86400,))
+        c.execute("DELETE FROM events WHERE ts<?", (now - 90 * 86400,))
 
 
 def _h(s: str) -> str:
@@ -523,3 +534,23 @@ def send_mail(to: str, subject: str, body: str) -> None:
             smtp.send_message(msg)
     except Exception as e:  # never log the message: it contains the reset link
         print(f"[auth] sending mail failed: {type(e).__name__}", flush=True)
+
+
+# ------------------------------------------------------- workspace activity
+
+def log_event(uid: int | None, kind: str, title: str, detail: str = "") -> None:
+    """Records something the user did or that finished for them (shown on the dashboard's activity feed)."""
+    if uid is None:
+        return
+    try:
+        with _db() as c:
+            c.execute("INSERT INTO events(user_id,kind,title,detail,ts) VALUES(?,?,?,?,?)",
+                      (uid, kind, title[:200], detail[:300], time.time()))
+    except sqlite3.Error:  # activity is best effort; it must never break the action that caused it
+        pass
+
+
+def recent_events(uid: int, limit: int = 15) -> list[dict]:
+    with _db() as c:
+        rows = c.execute("SELECT id,kind,title,detail,ts FROM events WHERE user_id=? ORDER BY id DESC LIMIT ?", (uid, limit)).fetchall()
+    return [dict(r) for r in rows]
