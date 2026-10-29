@@ -69,7 +69,7 @@ SYSTEM = ("You are DocMind, a document analyst. Answer ONLY from the provided ev
           "using numbers from the evidence (e.g. (120-100)/100); do not compute it yourself.")
 
 
-def _ask_extractive(question: str, doc_ids: list[str], k: int = 6) -> dict:
+def _ask_extractive(question: str, doc_ids: list[str], k: int = 6, hint: str = "") -> dict:
     hits = _rerank(question, store.retrieve(question, doc_ids, k + 4))[:k]
     if not hits or hits[0]["relevance"] < config.MIN_EVIDENCE:
         return {"answer": NO_INFO, "grounded": False, "confidence": 0.0, "sources": _sources(hits[:2]),
@@ -88,7 +88,7 @@ def _ask_extractive(question: str, doc_ids: list[str], k: int = 6) -> dict:
         prompt = (f"Evidence excerpts:\n{ctx}\n\nQuestion: {question}\n\n"
                   'Reply as JSON: {"answerable": bool, "answer": str, "expression": str|null, '
                   '"pages": [int, ...], "visual_evidence": str|null}')
-        data = llm.parse_json(llm.chat(prompt, SYSTEM, images=imgs, json_mode=True))
+        data = llm.parse_json(llm.chat(prompt, (SYSTEM + " " + hint).strip(), images=imgs, json_mode=True))
         if data:
             if data.get("answerable") is False:
                 return {"answer": NO_INFO, "grounded": False, "confidence": 0.0, "sources": _sources(hits[:2]),
@@ -130,7 +130,9 @@ REASON_SYSTEM = (
     "numbers from the evidence; do not compute it yourself.")
 
 
-def _reason(question: str, doc_ids: list[str], hits: list[dict], history: list[dict] | None) -> dict | None:
+def _reason(question: str, doc_ids: list[str], hits: list[dict], history: list[dict] | None, hint: str = "",
+            steps: bool = False, followups: bool = True) -> dict | None:
+    """Whole-document reasoning. Kept lean for speed: reasoning steps and follow-ups are only generated when they will be shown."""
     from . import insights, visual
     parts, total, loaded = [], 0, {}
     for d in doc_ids:
@@ -139,11 +141,11 @@ def _reason(question: str, doc_ids: list[str], hits: list[dict], history: list[d
             continue
         loaded[d] = data
         total += sum(len(store.page_text(d, i + 1)) for i in range(len(data["pages"])))
-        parts.append(f"=== DOCUMENT: {data['meta']['name']} ===\n{insights.context_for(d, 6000)}")
+        parts.append(f"=== DOCUMENT: {data['meta']['name']} ===\n{insights.context_for(d, 3500)}")
     if not loaded:
         return None
     imgs, pages_used = [], []
-    if total <= 22000:
+    if total <= 12000:
         for d, data in loaded.items():
             for i in range(len(data["pages"])):
                 parts.append(f"[{data['meta']['name']} | page {i + 1}]\n{store.page_text(d, i + 1)}")
@@ -152,14 +154,14 @@ def _reason(question: str, doc_ids: list[str], hits: list[dict], history: list[d
         seen = set()
         for h in hits:
             key = (h["doc_id"], h["page"])
-            if key in seen or len(seen) >= 4:
+            if key in seen or len(seen) >= 3:
                 continue
             seen.add(key)
-            parts.append(f"[{h['doc_name']} | page {h['page']}]\n{store.page_text(*key)[:3000]}")
+            parts.append(f"[{h['doc_name']} | page {h['page']}]\n{store.page_text(*key)[:2500]}")
         parts.append("=== TOP EXCERPTS (tables, charts, passages) ===")
         parts += [f"[{h['doc_name']} | page {h['page']} | {h['kind']}]\n{h['text']}" for h in hits]
     for h in hits:  # visual evidence: figure crops first, then whole pages
-        if len(imgs) >= 3:
+        if len(imgs) >= 2:
             break
         key = (h["doc_id"], h["page"], h["kind"])
         if key in pages_used:
@@ -173,11 +175,13 @@ def _reason(question: str, doc_ids: list[str], hits: list[dict], history: list[d
         except Exception:
             pass
     hist = "".join(f"Q: {t['q'][:300]}\nA: {t['a'][:500]}\n" for t in (history or [])[-4:])
-    prompt = ("\n\n".join(parts)[:36000] + (f"\n\nConversation so far:\n{hist}" if hist else "") +
-              f"\n\nQuestion: {question}\n\nReply as JSON: {{\"reasoning_steps\": [str, ...], \"answer\": str, "
-              '"basis": "stated|inferred|general_knowledge|not_in_document", "expression": str|null, "pages": [int], '
-              '"visual_evidence": str|null, "follow_ups": [str, str, str]}')
-    data = llm.parse_json(llm.chat(prompt, REASON_SYSTEM, images=imgs, json_mode=True, max_tokens=2500))
+    schema = ('{' + ('"reasoning_steps": [str, ...], ' if steps else '') + '"answer": str, '
+              '"basis": "stated|inferred|general_knowledge|not_in_document", "expression": str|null, "pages": [int]' +
+              (', "follow_ups": [str, str, str]' if followups else '') + '}')
+    prompt = ("\n\n".join(parts)[:20000] + (f"\n\nConversation so far:\n{hist}" if hist else "") +
+              f"\n\nQuestion: {question}\n\nReply as JSON: {schema}")
+    data = llm.parse_json(llm.chat(prompt, (REASON_SYSTEM + " " + hint).strip(), images=imgs, json_mode=True,
+                                   max_tokens=1600 if steps else 700, think=steps))
     if not data or not data.get("answer"):
         return None
     answer = str(data["answer"]).strip()
@@ -201,17 +205,18 @@ def _reason(question: str, doc_ids: list[str], hits: list[dict], history: list[d
         srcs = [s for s in srcs if s["page"] in cited] or srcs
     grounded = basis == "inferred" or (basis == "stated" and g >= 0.5)
     return {"answer": answer, "basis": basis, "grounded": grounded, "confidence": conf,
-            "reasoning": [str(s) for s in data.get("reasoning_steps") or []][:8], "sources": srcs, "calculation": calc,
-            "follow_ups": [str(s) for s in data.get("follow_ups") or []][:3], "mode": "vlm" if imgs else "llm"}
+            "reasoning": llm.as_list(data.get("reasoning_steps"), 8), "sources": srcs, "calculation": calc,
+            "follow_ups": llm.as_list(data.get("follow_ups"), 3), "mode": "vlm" if imgs else "llm"}
 
 
-def ask(question: str, doc_ids: list[str], k: int = 6, history: list[dict] | None = None) -> dict:
+def ask(question: str, doc_ids: list[str], k: int = 6, history: list[dict] | None = None, hint: str = "",
+        steps: bool = False, followups: bool = True) -> dict:
     if llm.available():
         hits = _rerank(question, store.retrieve(question, doc_ids, k + 4))[:k] if doc_ids else []
-        res = _reason(question, doc_ids, hits, history)
+        res = _reason(question, doc_ids, hits, history, hint, steps, followups)
         if res:
             return res
-    res = _ask_extractive(question, doc_ids, k)
+    res = _ask_extractive(question, doc_ids, k, hint)
     res.setdefault("basis", "stated" if res.get("grounded") else "not_in_document")
     res.setdefault("reasoning", [])
     res.setdefault("follow_ups", [])

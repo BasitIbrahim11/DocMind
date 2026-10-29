@@ -71,6 +71,8 @@ CREATE TABLE IF NOT EXISTS throttle(
 CREATE TABLE IF NOT EXISTS audit(
   id INTEGER PRIMARY KEY AUTOINCREMENT, user_id INTEGER, event TEXT NOT NULL, ip TEXT, ts REAL NOT NULL);
 CREATE INDEX IF NOT EXISTS audit_user ON audit(user_id, ts);
+CREATE TABLE IF NOT EXISTS prefs(
+  user_id INTEGER PRIMARY KEY REFERENCES users(id) ON DELETE CASCADE, data TEXT NOT NULL);
 CREATE TABLE IF NOT EXISTS events(
   id INTEGER PRIMARY KEY AUTOINCREMENT, user_id INTEGER NOT NULL REFERENCES users(id) ON DELETE CASCADE,
   kind TEXT NOT NULL, title TEXT NOT NULL, detail TEXT NOT NULL DEFAULT '', ts REAL NOT NULL);
@@ -204,6 +206,25 @@ def _public(r: sqlite3.Row) -> dict:
 def user_by_email(email: str) -> sqlite3.Row | None:
     with _db() as c:
         return c.execute("SELECT * FROM users WHERE email=?", (email,)).fetchone()
+
+
+def users_by_login(identifier: str) -> list[sqlite3.Row]:
+    """Accounts matching an email address or a full name. Names aren't unique, so a name can match several."""
+    ident = (identifier or "").strip()
+    if "@" in ident:
+        e = norm_email(ident)
+        r = user_by_email(e) if e else None
+        return [r] if r else []
+    n = norm_name(ident)
+    if not n:
+        return []
+    with _db() as c:
+        return c.execute("SELECT * FROM users WHERE name=? COLLATE NOCASE ORDER BY id LIMIT 5", (n,)).fetchall()
+
+
+def set_name(uid: int, name: str) -> None:
+    with _db() as c:
+        c.execute("UPDATE users SET name=? WHERE id=?", (name, uid))
 
 
 def user_by_id(uid: int) -> sqlite3.Row | None:
@@ -538,11 +559,35 @@ def send_mail(to: str, subject: str, body: str) -> None:
 
 # ------------------------------------------------------- workspace activity
 
+def get_prefs(uid: int) -> str | None:
+    with _db() as c:
+        r = c.execute("SELECT data FROM prefs WHERE user_id=?", (uid,)).fetchone()
+    return r["data"] if r else None
+
+
+def save_prefs(uid: int, data: str) -> None:
+    with _db() as c:
+        c.execute("INSERT INTO prefs(user_id,data) VALUES(?,?) ON CONFLICT(user_id) DO UPDATE SET data=excluded.data", (uid, data))
+
+
+def security_events(uid: int, limit: int = 5) -> list[dict]:
+    """Recent security-relevant audit entries, shaped like activity events for the notification bell."""
+    titles = {"login_failed": "Failed sign-in attempt", "mfa_failed": "Wrong two-factor code", "password_changed": "Password changed",
+              "password_reset": "Password reset by email", "2fa_enabled": "Two-factor turned on", "2fa_disabled": "Two-factor turned off"}
+    with _db() as c:
+        rows = c.execute(f"SELECT id,event,ip,ts FROM audit WHERE user_id=? AND event IN ({','.join('?' * len(titles))}) "
+                         "ORDER BY id DESC LIMIT ?", (uid, *titles, limit)).fetchall()
+    return [{"id": f"sec{r['id']}", "kind": "security", "title": titles[r["event"]], "detail": r["ip"] or "", "ts": r["ts"]} for r in rows]
+
+
 def log_event(uid: int | None, kind: str, title: str, detail: str = "") -> None:
     """Records something the user did or that finished for them (shown on the dashboard's activity feed)."""
     if uid is None:
         return
     try:
+        from . import prefs
+        if not prefs.get(uid)["store_history"]:  # the user turned activity history off
+            return
         with _db() as c:
             c.execute("INSERT INTO events(user_id,kind,title,detail,ts) VALUES(?,?,?,?,?)",
                       (uid, kind, title[:200], detail[:300], time.time()))

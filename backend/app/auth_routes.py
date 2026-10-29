@@ -177,21 +177,28 @@ def signup(req: SignupReq, request: Request, response: Response):
 
 @router.post("/login", dependencies=[Depends(_client_header)])
 def login(req: LoginReq, request: Request, response: Response):
-    ip, email = client_ip(request), req.email.strip().lower()
+    ip, email = client_ip(request), req.email.strip().lower()  # "email" carries an email address or a full name
     # per (account, ip) stops guessing from one place without letting a stranger lock the real user out;
     # the account-wide and ip-wide limits stop distributed guessing
     pair, acct, byip = f"login:pair:{email}|{ip}", f"login:acct:{email}", f"login:ip:{ip}"
     wait = auth.locked_for(pair, acct, byip)
     if wait:
         _too_many(wait)
-    row = auth.user_by_email(email) if auth.norm_email(email) else None
-    if not auth.verify_password(row["password_hash"] if row else None, req.password):
+    # an email matches one account; a full name can match a few, so the password decides which one it is
+    rows = auth.users_by_login(email)
+    hits = [r for r in rows if auth.verify_password(r["password_hash"], req.password)]
+    if len(hits) > 1:  # same name and same password on several accounts: never guess which one is meant
+        raise HTTPException(401, "More than one account has this name. Sign in with your email address instead.")
+    row = hits[0] if hits else None
+    if not rows:
+        auth.verify_password(None, req.password)  # same work for unknown accounts
+    if not row:
         auth.hit(pair, 5, 900, 900)
         auth.hit(acct, 25, 3600, 3600)
         auth.hit(byip, 40, 900, 900)
-        if row:
-            auth.audit(row["id"], "login_failed", ip)
-        raise HTTPException(401, "Invalid email or password.")
+        for r in rows:
+            auth.audit(r["id"], "login_failed", ip)
+        raise HTTPException(401, "Invalid email, name or password.")
     auth.clear(pair)
     if auth.needs_rehash(row["password_hash"]):
         auth.set_password(row["id"], req.password)
@@ -287,6 +294,21 @@ def change_password(req: ChangeReq, request: Request, s: dict = Depends(session)
     auth.revoke_user_sessions(user["id"], keep=s["sid"])
     auth.audit(user["id"], "password_changed", client_ip(request))
     return {"ok": True}
+
+
+class ProfileReq(BaseModel):
+    name: str = Field(max_length=200)
+
+
+@router.post("/profile")
+def update_profile(req: ProfileReq, request: Request, s: dict = Depends(session)):
+    uid = s["user"]["id"]
+    name = auth.norm_name(req.name)
+    if not name:
+        raise HTTPException(400, "Enter your full name (up to 80 characters).")
+    auth.set_name(uid, name)
+    auth.audit(uid, "profile_updated", client_ip(request))
+    return {"user": auth.public_user(uid)}
 
 
 @router.post("/2fa/setup")

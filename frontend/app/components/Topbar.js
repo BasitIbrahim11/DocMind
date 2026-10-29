@@ -89,7 +89,7 @@ export function UserMenu({ user, onAccount, onSettings, onSignOut }) {
         <div className="tpop tum" role="menu">
           <div className="tum-h"><b>{label}</b><small>{user.email}</small></div>
           <button role="menuitem" onClick={() => { setOpen(false); onAccount(); }}><Icon name="user" size={16} />Account</button>
-          {user.role === "admin" && <button role="menuitem" onClick={() => { setOpen(false); onSettings(); }}><Icon name="settings" size={16} />Settings</button>}
+          <button role="menuitem" onClick={() => { setOpen(false); onSettings(); }}><Icon name="settings" size={16} />Settings</button>
           <button role="menuitem" onClick={() => { setOpen(false); onSignOut(); }}><Icon name="logout" size={16} />Sign out</button>
         </div>
       )}

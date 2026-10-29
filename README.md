@@ -18,7 +18,12 @@ UI: http://localhost:3000 · API docs: http://localhost:8000/docs
 
 Docker is optional: `docker compose up --build`. The UI is on :3000; the API is published on `127.0.0.1:8000` only.
 
-- **Model from a container:** the backend auto-detects Ollama on the host via `host.docker.internal`. Ollama must listen on an address the container can reach (`OLLAMA_HOST=0.0.0.0:11434`, which exposes it to your network — firewall accordingly) or set `DOCMIND_LLM_BASE_URL`. Without a model DocMind runs in extractive mode.
+- **Model from a container:** the backend auto-detects Ollama on the host via `host.docker.internal`. Ollama's default (`127.0.0.1:11434`) is not reachable from a container. Pick one:
+  - **Linux, no Ollama changes:** `docker compose --profile host-ollama up --build` starts a tiny forwarder that republishes Ollama on the Docker bridge address only (`172.17.0.1:11435`, not your LAN). Set `DOCMIND_BRIDGE_IP` if your `docker0` address differs.
+  - Make Ollama listen on an address containers can reach (`OLLAMA_HOST=0.0.0.0:11434` — this exposes it to your network, firewall accordingly), or
+  - set `DOCMIND_LLM_BASE_URL` to any OpenAI-compatible endpoint.
+
+  Without a model DocMind runs in extractive mode. The sidebar shows "Model: …" once a model is connected.
 - **Neural embeddings** (large PyTorch install) are opt-in: `docker compose build --build-arg WITH_EMBEDDINGS=1`, then set `DOCMIND_EMBED_MODEL`.
 - The frontend's backend URL is fixed at image build time (`DOCMIND_BACKEND_URL` build arg).
 - Ollama's default context window is small; for whole-document reasoning set `OLLAMA_CONTEXT_LENGTH=16384` (or higher).
@@ -36,7 +41,7 @@ Docker is optional: `docker compose up --build`. The UI is on :3000; the API is 
 
 ## Enabling Qwen3-VL
 
-Any OpenAI-compatible endpoint works. With Ollama (CPU or GPU, all OSes): `ollama pull qwen3-vl:8b` — it is auto-detected at `localhost:11434`. For remote/other servers (vLLM, LM Studio, cloud GPU):
+Any OpenAI-compatible endpoint works. With Ollama (CPU or GPU, all OSes): `ollama pull qwen3-vl:8b-instruct` — it is auto-detected at `localhost:11434`. Prefer the **`-instruct`** tag: the plain `qwen3-vl:8b` tag is the *thinking* edition, which spends 20–60 s reasoning before every answer. (If only the thinking edition is installed DocMind still works, just slower.) For remote/other servers (vLLM, LM Studio, cloud GPU):
 
 ```
 DOCMIND_LLM_BASE_URL=http://host:8000/v1
@@ -48,7 +53,13 @@ Other settings: `DOCMIND_DATA`, `DOCMIND_MIN_EVIDENCE` (hallucination gate), `DO
 
 ## Accounts and security
 
-Everything sits behind sign-in. Create an account on the first screen; **the first account becomes the administrator** (only admins see Settings, which control the model endpoint and API key). Each user only ever sees their own documents.
+Everything sits behind sign-in. Create an account on the first screen; **the first account becomes the administrator** (only admins see the *AI model connection* card at the bottom of Settings, which controls the model endpoint and API key). Each user only ever sees their own documents.
+
+**Signing in:** use your email address **or the full name** you gave at signup. Names aren't unique, so a name is matched against every account that has it and your password decides which one you get; if two accounts share both a name and a password, sign in with the email.
+
+## Settings
+
+*Settings* holds per-account preferences, saved to the server the moment you change them (so they follow you across devices): default landing page and document view, theme (light/dark), accent colour, card density, AI summaries, follow-up suggestions, visual intelligence, document-type detection, citation style, answer mode and detail level (these shape the instructions sent to the model), activity history, chat history, thumbnails, auto-delete of old documents, and which notifications appear. `GET/PUT /api/prefs` serves them.
 
 - **Passwords:** full name + email + password, 8–128 characters with at least one number and one uppercase letter, checked against a short common-password list. "Keep me signed in" at sign-in makes the session persist across browser restarts. Stored as Argon2id hashes.
 - **Sessions:** restarting the server signs everyone out. A random token in an `HttpOnly`, `SameSite=Lax` cookie; only its hash is stored server-side, so sessions can be revoked. They expire after 7 days idle or 30 days total. Changing the password, enabling/disabling two-factor, or resetting by email signs other devices out; **Account → Signed-in devices** lists them.

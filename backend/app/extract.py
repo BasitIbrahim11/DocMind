@@ -119,7 +119,7 @@ def extract(doc_id: str, pages: list[int] | None = None, schema: dict[str, str] 
         out = _extract_basic(doc_id, pages, schema)
         out["reasoning"] = []
         return out
-    raw, errors = res["data"], [str(i) for i in res.get("issues") or []]
+    raw, errors = res["data"], llm.as_list(res.get("issues"))
     if not schema and mode == "invoice":
         for k, v in heuristic(text).items():
             if raw.get(k) in (None, "", []):
@@ -132,9 +132,9 @@ def extract(doc_id: str, pages: list[int] | None = None, schema: dict[str, str] 
                 errors.append("subtotal + tax does not equal total_amount")
         except Exception as e:
             errors.append(str(e)[:200])
-    return {"data": raw, "valid": not errors, "errors": errors, "method": "llm", "reasoning": [str(s) for s in res.get("reasoning") or []],
-            "document_type": res.get("document_type"), "field_confidence": res.get("field_confidence") or {},
-            "field_pages": res.get("field_pages") or {}}
+    return {"data": raw, "valid": not errors, "errors": errors, "method": "llm", "reasoning": llm.as_list(res.get("reasoning")),
+            "document_type": res.get("document_type"), "field_confidence": res.get("field_confidence") if isinstance(res.get("field_confidence"), dict) else {},
+            "field_pages": res.get("field_pages") if isinstance(res.get("field_pages"), dict) else {}}
 
 
 def _extract_basic(doc_id: str, pages: list[int] | None = None, schema: dict[str, str] | None = None) -> dict:

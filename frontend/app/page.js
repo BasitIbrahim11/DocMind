@@ -4,7 +4,7 @@ import Account from "./components/Account";
 import Ask from "./components/Ask";
 import Auth from "./components/Auth";
 import Compare from "./components/Compare";
-import Dashboard, { viewDoc } from "./components/Dashboard";
+import Dashboard, { configureViewer, viewDoc } from "./components/Dashboard";
 import Documents from "./components/Documents";
 import Extract from "./components/Extract";
 import Insights from "./components/Insights";
@@ -12,7 +12,8 @@ import Settings from "./components/Settings";
 import { Bell, Search, UserMenu } from "./components/Topbar";
 import Viewer from "./components/Viewer";
 import Visuals from "./components/Visuals";
-import { api, Icon, post, setCsrf, setUnauthorizedHandler, Spinner, uploadFile } from "./components/ui";
+import { applyAppearance, DEFAULTS, PrefsContext, visibleEvent } from "./components/prefs";
+import { api, Empty, Icon, post, put, setCsrf, setUnauthorizedHandler, Spinner, uploadFile } from "./components/ui";
 
 // [key, label, icon, subtitle, adminOnly]
 const NAV = [
@@ -23,7 +24,7 @@ const NAV = [
   ["visuals", "Visual Intelligence", "chart", "Charts, figures and images understood"],
   ["extract", "Extract", "list", "Validated JSON from invoices and forms"],
   ["compare", "Compare", "compare", "Differences and comparison questions"],
-  ["settings", "Settings", "settings", "Model connection and preferences", true],
+  ["settings", "Settings", "settings", "Personalize your DocMind experience"],
 ];
 const ACCOUNT = ["account", "Account", "user", "Password, two-factor and signed-in devices"]; // opened from the user menu
 
@@ -66,6 +67,7 @@ function Workspace({ user, recoveryLeft, onChanged, onSignedOut }) {
   const [dash, setDash] = useState(null);
   const [offline, setOffline] = useState(false);
   const [view, setViewState] = useState("dashboard");
+  const [prefs, setPrefsState] = useState(null); // per-account preferences from Settings; null until loaded
   // every section is a history entry, so the browser's Back/Forward buttons move between sections
   const setView = useCallback((v) => {
     window.history.pushState({ dm: "view", view: v }, "");
@@ -83,7 +85,20 @@ function Workspace({ user, recoveryLeft, onChanged, onSignedOut }) {
   const [viewer, setViewer] = useState(null);
   const busy = useRef(false);
 
-  useEffect(() => { try { setSel(JSON.parse(localStorage.getItem(LS) || "[]")); } catch {} }, []);
+  const setPrefs = useCallback(async (patch) => {
+    setPrefsState((p) => ({ ...(p || DEFAULTS), ...patch })); // applied instantly, then saved
+    try { setPrefsState(await put("/prefs", patch)); } catch { api("/prefs").then(setPrefsState).catch(() => {}); }
+  }, []);
+  useEffect(() => {
+    api("/prefs").then((p) => {
+      setPrefsState(p);
+      const start = p.landing === "visuals" && !p.visual_ai ? "dashboard" : p.landing;
+      window.history.replaceState({ dm: "view", view: start }, ""); setViewState(start);
+      if (p.remember_selection) { try { setSel(JSON.parse(localStorage.getItem(LS) || "[]")); } catch {} } // "Remember last selected document"
+    }).catch(() => { setPrefsState(DEFAULTS); try { setSel(JSON.parse(localStorage.getItem(LS) || "[]")); } catch {} });
+  }, []); // eslint-disable-line react-hooks/exhaustive-deps
+  useEffect(() => { if (prefs) applyAppearance(prefs); }, [prefs]);
+  useEffect(() => { configureViewer(setViewer, !!prefs?.links_new_tab); }, [prefs?.links_new_tab]);
   const saveSel = (fn) => setSel((s) => { const n = typeof fn === "function" ? fn(s) : fn; localStorage.setItem(LS, JSON.stringify(n)); return n; });
 
   const refresh = useCallback(async () => {
@@ -122,6 +137,12 @@ function Workspace({ user, recoveryLeft, onChanged, onSignedOut }) {
     await api("/documents/" + id, { method: "DELETE" });
     saveSel((s) => s.filter((x) => x !== id)); refresh();
   };
+  const removeMany = async (ids) => {
+    const res = await Promise.allSettled(ids.map((id) => api("/documents/" + id, { method: "DELETE" })));
+    const gone = ids.filter((_, i) => res[i].status === "fulfilled");
+    saveSel((s) => s.filter((x) => !gone.includes(x))); await refresh();
+    return ids.length - gone.length; // number that failed
+  };
   const toggle = (id) => saveSel((s) => (s.includes(id) ? s.filter((x) => x !== id) : [...s, id]));
   const ready = docs.filter((d) => d.status === "ready");
   const selReady = sel.filter((s) => ready.some((d) => d.id === s));
@@ -133,11 +154,14 @@ function Workspace({ user, recoveryLeft, onChanged, onSignedOut }) {
   const gb = (b) => (b >= 1073741824 ? (b / 1073741824).toFixed(1) + " GB" : (b / 1048576).toFixed(1) + " MB");
   const signOut = async () => { try { await post("/auth/logout", {}); } catch {} onSignedOut(); };
 
+  if (!prefs) return <div className="auth"><Spinner label="Loading your workspace…" /></div>;
+  const events = (dash?.events || []).filter((e) => visibleEvent(e, prefs));
   return (
+    <PrefsContext.Provider value={{ prefs, setPrefs, uid: user.id }}>
     <div className="shell">
       <nav className="nav">
         <div className="brand"><div className="logo">D</div><div><b>DocMind</b><small>Document Intelligence</small></div></div>
-        {NAV.filter((n) => !n[4]).map(([k, label, icon]) => (
+        {NAV.filter((n) => n[0] !== "visuals" || prefs.visual_ai).map(([k, label, icon]) => (
           <button key={k} className={"nav-item" + (view === k ? " on" : "")} onClick={() => setView(k)} aria-current={view === k ? "page" : undefined}>
             <Icon name={icon} />{label}
           </button>
@@ -155,28 +179,31 @@ function Workspace({ user, recoveryLeft, onChanged, onSignedOut }) {
       <div className="main">
         <header className="top">
           <div className="top-t"><h1>{cur[1]}</h1><p>{cur[3]}</p></div>
-          <Search docs={ready} onOpenDoc={(d) => viewDoc(d.id)} onAsk={askQuestion} />
+          <Search docs={ready} onOpenDoc={(d) => viewDoc(d.id, 1, d.name)} onAsk={askQuestion} />
           <div className="top-r">
             {active && <span className="proc" role="status"><i />Processing…</span>}
-            <Bell events={dash?.events || []} userId={user.id} active={false} />
+            <Bell events={events} userId={user.id} active={false} />
             <UserMenu user={user} onAccount={() => setView("account")} onSettings={() => setView("settings")} onSignOut={signOut} />
           </div>
         </header>
         {offline && <div className="banner">Cannot reach the DocMind backend. Start it with <code>python run.py</code> — retrying automatically.</div>}
         <div className={"page" + (view === "ask" || view === "visuals" ? " aipage" : "")}>
-          {view === "documents" && <Documents docs={docs} pending={pending} sel={sel} toggle={toggle} remove={remove} upload={upload} go={setView} only={only} />}
+          {view === "documents" && <Documents docs={docs} pending={pending} sel={sel} toggle={toggle} remove={remove} removeMany={removeMany} upload={upload} go={setView} only={only} />}
           {view === "dashboard" && <Dashboard docs={docs} pending={pending} sel={sel} toggle={toggle} remove={remove} upload={upload}
             go={setView} only={only} openViewer={setViewer} dash={dash} maxMb={status?.max_upload_mb} />}
-          {view === "insights" && <Insights ready={ready} sel={selReady} openViewer={setViewer} go={setView} />}
+          {view === "insights" && <Insights ready={ready} openViewer={setViewer} go={setView} />}
           {view === "ask" && <Ask ready={ready} sel={selReady} onSelect={saveSel} go={setView} onSource={setViewer} />}
-          {view === "visuals" && <Visuals ready={ready} sel={selReady} onSelect={saveSel} openViewer={setViewer} go={setView} />}
-          {view === "extract" && <Extract ready={ready} sel={selReady} go={setView} />}
-          {view === "compare" && <Compare ready={ready} sel={selReady} onSource={setViewer} go={setView} />}
+          {view === "visuals" && !prefs.visual_ai && <Empty icon="chart" title="Visual intelligence is turned off" text="Charts and figures analysis is disabled in your Settings.">
+            <button className="btn primary" onClick={() => setView("settings")}>Open Settings</button></Empty>}
+          {view === "visuals" && prefs.visual_ai && <Visuals ready={ready} sel={selReady} onSelect={saveSel} openViewer={setViewer} go={setView} />}
+          {view === "extract" && <Extract ready={ready} />}
+          {view === "compare" && <Compare ready={ready} onSource={setViewer} go={setView} />}
           {view === "account" && <Account user={user} recoveryLeft={recoveryLeft} onChanged={onChanged} onDeleted={onSignedOut} />}
-          {view === "settings" && user.role === "admin" && <Settings status={status} onSaved={refresh} />}
+          {view === "settings" && <Settings status={status} onSaved={refresh} admin={user.role === "admin"} prefs={prefs} />}
         </div>
       </div>
       {viewer && <Viewer view={viewer} onClose={() => setViewer(null)} />}
     </div>
+    </PrefsContext.Provider>
   );
 }

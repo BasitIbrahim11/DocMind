@@ -56,7 +56,7 @@ def compose(res: dict) -> str:
     ax = res.get("axes")
     if isinstance(ax, dict):
         lines.append(f"Axes: x={ax.get('x')}, y={ax.get('y')} {ax.get('unit') or ''}".strip())
-    for s in res.get("series") or []:
+    for s in (res.get("series") if isinstance(res.get("series"), list) else []):
         try:
             pts = ", ".join(f"{p['label']}={p['value']}" for p in s.get("points", []))
             lines.append(f"Series {s.get('name')}: {pts}")
@@ -64,7 +64,7 @@ def compose(res: dict) -> str:
             pass
     if res.get("trend"):
         lines.append(f"Trend: {res['trend']}")
-    for k in res.get("key_insights") or []:
+    for k in llm.as_list(res.get("key_insights")):
         lines.append(f"Insight: {k}")
     if res.get("ocr_text"):
         lines.append(f"Text in figure: {res['ocr_text'][:500]}")

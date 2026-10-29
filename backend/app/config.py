@@ -7,10 +7,17 @@ DATA_DIR.mkdir(parents=True, exist_ok=True)
 # OpenAI-compatible endpoint (Ollama, vLLM, LM Studio, llama.cpp, OpenAI, ...).
 # Empty base URL => auto-detect local Ollama; if absent, run in "no-LLM" extractive mode.
 LLM_BASE_URL = os.getenv("DOCMIND_LLM_BASE_URL", "")
-LLM_MODEL = os.getenv("DOCMIND_LLM_MODEL", "qwen3-vl:8b")
+# The "-instruct" edition answers immediately; the plain "qwen3-vl" tag on Ollama is the *thinking* edition and is several times slower.
+LLM_MODEL = os.getenv("DOCMIND_LLM_MODEL", "qwen3-vl:8b-instruct")
 LLM_API_KEY = os.getenv("DOCMIND_LLM_API_KEY", "none")
 LLM_VISION = os.getenv("DOCMIND_LLM_VISION", "1") == "1"
 LLM_DISABLE = os.getenv("DOCMIND_LLM_DISABLE", "0") == "1"
+# "Thinking" models (e.g. Qwen3-VL on Ollama) spend hidden reasoning tokens that count against max_tokens, and not every server
+# lets you switch that off. This much extra headroom is added to every request so the answer itself is never starved.
+LLM_THINK_TOKENS = int(os.getenv("DOCMIND_LLM_THINK_TOKENS", "3500"))
+# Skip hidden reasoning on thinking models by pre-filling an empty <think></think> block (20 s -> 1 s per answer).
+# auto = only for Qwen3-style thinking models; 1 = always; 0 = never (e.g. servers that reject a trailing assistant message).
+LLM_NO_THINK = os.getenv("DOCMIND_LLM_NO_THINK", "auto")
 
 EMBED_MODEL = os.getenv("DOCMIND_EMBED_MODEL", "")  # empty => built-in hashing embeddings
 RENDER_DPI = int(os.getenv("DOCMIND_RENDER_DPI", "130"))

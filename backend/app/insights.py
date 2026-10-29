@@ -114,10 +114,21 @@ def build(doc_id: str) -> dict:
                 + (f"Heuristic facts: {ov['key_metrics']}\n\n" if ov["key_metrics"] else "") + digest,
                 "Return only JSON.", json_mode=True, max_tokens=2500))
             if res:
-                for k in ("document_type", "summary", "key_entities", "key_metrics", "topics", "key_findings", "risks",
-                          "opportunities", "recommendations", "suggested_questions", "reasoning"):
+                for k in ("document_type", "summary"):
                     if res.get(k):
-                        ov[k] = res[k]
+                        ov[k] = str(res[k]).strip()
+                for k in ("key_entities", "topics", "key_findings", "risks", "opportunities", "recommendations",
+                          "suggested_questions", "reasoning"):
+                    if llm.as_list(res.get(k)):
+                        ov[k] = llm.as_list(res[k], 12)
+                metrics = []
+                for m in (res.get("key_metrics") if isinstance(res.get("key_metrics"), list) else []):
+                    if isinstance(m, dict) and m.get("value") not in (None, ""):
+                        pg = m.get("page")
+                        metrics.append({"name": str(m.get("name") or "Value")[:80], "value": str(m["value"])[:40],
+                                        "page": int(pg) if str(pg).isdigit() else 1})
+                if metrics:
+                    ov["key_metrics"] = metrics[:12]
                 ov["status"], ov["summary_method"] = "ready", "ai"
         except Exception:
             pass
@@ -127,6 +138,21 @@ def build(doc_id: str) -> dict:
 
 def _save(doc_id, ov):
     (config.DATA_DIR / doc_id / "overview.json").write_text(json.dumps(ov))
+
+
+def basic(doc_id: str, refresh: bool = False) -> dict:
+    """The model-free overview, for users who turned AI summaries off. Never touches the cached AI overview."""
+    f = config.DATA_DIR / doc_id / "overview_basic.json"
+    try:
+        if not refresh:
+            return json.loads(f.read_text())
+    except (FileNotFoundError, ValueError):
+        pass
+    data = store.load(doc_id)
+    texts = [store.page_text(doc_id, i + 1) for i in range(len(data["pages"]))]
+    ov = _heuristic(doc_id, data, texts)
+    f.write_text(json.dumps(ov))
+    return ov
 
 
 def get(doc_id: str, refresh: bool = False) -> dict:

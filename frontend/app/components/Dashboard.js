@@ -2,6 +2,7 @@
 import { useEffect, useRef, useState } from "react";
 import { Donut, MiniBars, PageBars, Spark } from "./Charts";
 import { Icon } from "./ui";
+import { usePrefs, visibleEvent } from "./prefs";
 
 export const ago = (t) => { // t: ISO string or unix seconds
   const ms = typeof t === "number" ? t * 1000 : new Date(t).getTime();
@@ -11,7 +12,13 @@ export const ago = (t) => { // t: ISO string or unix seconds
   return n + " " + u + (u !== "min" && n !== 1 ? "s" : "") + " ago";
 };
 const fmtBytes = (b) => (b >= 1073741824 ? (b / 1073741824).toFixed(1) + " GB" : b >= 1048576 ? (b / 1048576).toFixed(1) + " MB" : Math.max(0, Math.round(b / 1024)) + " KB");
-export const viewDoc = (id, page = 1) => window.open(`/viewer?doc=${encodeURIComponent(id)}&page=${page}`, "_blank", "noopener");
+// "Open links/citations in new tab" (Settings): off keeps DocMind open and shows the page in the in-app viewer
+let appViewer = null, newTab = false;
+export const configureViewer = (open, inNewTab) => { appViewer = open; newTab = inNewTab; };
+export const viewDoc = (id, page = 1, name = "") => {
+  if (!newTab && appViewer) return appViewer({ doc_id: id, doc_name: name, page });
+  window.open(`/viewer?doc=${encodeURIComponent(id)}&page=${page}`, "_blank", "noopener");
+};
 export const kindOf = (name) => {
   const e = (name.split(".").pop() || "").toLowerCase();
   return e === "pdf" ? "PDF" : e === "tif" || e === "tiff" ? "TIFF" : ["png", "jpg", "jpeg", "bmp", "webp"].includes(e) ? "Image" : "Other";
@@ -24,7 +31,7 @@ export function FileIcon({ name }) {
 }
 
 const EVENT = { // kind -> [icon, tint]
-  indexed: ["file", "#22a06b"], summary: ["insights", "#7c5cf0"], tables: ["table", "#3b82f6"], figures: ["image", "#f0752e"],
+  security: ["shield", "#d9455b"], indexed: ["file", "#22a06b"], summary: ["insights", "#7c5cf0"], tables: ["table", "#3b82f6"], figures: ["image", "#f0752e"],
   ask: ["chat", "#3b82f6"], extract: ["list", "#22a06b"], compare: ["compare", "#f0752e"], error: ["x", "#d9455b"],
 };
 
@@ -73,8 +80,9 @@ export function RowMenu({ d, onOpen, onDelete }) {
 function Library({ docs, pending, sel, toggle, remove, upload, go, only, maxMb }) {
   const ref = useRef();
   const [over, setOver] = useState(false);
-  const [view, setView] = useState(() => { try { return localStorage.getItem("docmind.libview") || "list"; } catch { return "list"; } });
-  const setV = (v) => { setView(v); try { localStorage.setItem("docmind.libview", v); } catch {} };
+  const { prefs, setPrefs } = usePrefs();
+  const view = prefs.doc_view; // the default document view from Settings; changing it here updates the setting
+  const setV = (v) => setPrefs({ doc_view: v });
   const rows = [
     ...pending.map((p) => ({ id: p.tmp, name: p.name, status: "uploading", pct: p.pct, error: p.error, size: p.size })),
     ...docs,
@@ -85,7 +93,7 @@ function Library({ docs, pending, sel, toggle, remove, upload, go, only, maxMb }
   const act = (d, view_) => { only(d.id); go(view_); };
   const actions = (d) => d.status === "uploading" ? null : (
     <div className="acts">
-      {d.status === "ready" && <button className="ib" title="View document" aria-label="View document" onClick={() => viewDoc(d.id)}><Icon name="eye" size={18} /></button>}
+      {d.status === "ready" && <button className="ib" title="View document" aria-label="View document" onClick={() => viewDoc(d.id, 1, d.name)}><Icon name="eye" size={18} /></button>}
       {d.status === "ready" && <button className="ib" title="Ask about this document" aria-label="Ask about this document" onClick={() => act(d, "ask")}><Icon name="chat" size={18} /></button>}
       <RowMenu d={d} onOpen={(v) => act(d, v)} onDelete={() => confirmDelete(d)} />
     </div>
@@ -177,7 +185,9 @@ export default function Dashboard({ docs, pending, sel, toggle, remove, upload, 
   const cTotal = content.pages + content.tables + content.figures;
   const pct = (v, tot) => (tot ? Math.round((v / tot) * 100) : 0);
   const [allEvents, setAllEvents] = useState(false);
-  const events = (dash?.events || []).slice(0, allEvents ? 15 : 5);
+  const { prefs } = usePrefs();
+  const shown = (dash?.events || []).filter((e) => visibleEvent(e, prefs));
+  const events = shown.slice(0, allEvents ? 15 : 5);
   return (
     <div className="dash">
       <div className="dkpis">
@@ -215,9 +225,9 @@ export default function Dashboard({ docs, pending, sel, toggle, remove, upload, 
         </div>
 
         <div className="dright">
-          <section className="dcard dact">
+          {prefs.show_activity && <section className="dcard dact">
             <header><h2>Recent activity</h2>
-              {(dash?.events?.length || 0) > 5 && <button className="vall" onClick={() => setAllEvents(!allEvents)}>{allEvents ? "Show less" : "View all"} <Icon name="arrow" size={14} /></button>}</header>
+              {shown.length > 5 && <button className="vall" onClick={() => setAllEvents(!allEvents)}>{allEvents ? "Show less" : "View all"} <Icon name="arrow" size={14} /></button>}</header>
             {events.length === 0 ? <p className="muted">Nothing yet — uploads and questions will appear here.</p> : (
               <ul className="feed2">
                 {events.map((e) => {
@@ -232,7 +242,7 @@ export default function Dashboard({ docs, pending, sel, toggle, remove, upload, 
                 })}
               </ul>
             )}
-          </section>
+          </section>}
           <section className="dcard dqa">
             <h2>Quick actions</h2>
             <div className="qgrid">

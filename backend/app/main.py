@@ -3,7 +3,7 @@ from fastapi.middleware.cors import CORSMiddleware
 from fastapi.responses import Response
 from pydantic import BaseModel, Field
 
-from . import auth, auth_routes, compare as cmp, config, extract as ext, llm, qa, store, insights, visual, settings
+from . import auth, auth_routes, compare as cmp, config, extract as ext, llm, prefs, qa, store, insights, visual, settings
 from .auth_routes import admin_user, current_user
 
 settings.load()
@@ -116,6 +116,7 @@ def _has(mod):
 
 @app.get("/api/documents")
 def documents(user: dict = Depends(current_user)):
+    prefs.purge_expired(user["id"])  # honours the user's "auto-delete files after" setting
     return [_public(store.backfill(m)) for m in store.list_docs(user["id"])]
 
 
@@ -169,7 +170,19 @@ def dashboard(user: dict = Depends(current_user)):
     return {"total": total, "week": week, "series": series, "types": types, "page_buckets": pages,
             "content": {"pages": total["pages"], "tables": total["tables"], "figures": total["figures"]},
             "storage": {"used": store.used_bytes(user["id"]), "quota": quota},
-            "events": auth.recent_events(user["id"], 15)}
+            "events": sorted(auth.recent_events(user["id"], 15) + (auth.security_events(user["id"])
+                                                                   if prefs.get(user["id"])["n_security"] else []),
+                             key=lambda e: -e["ts"])[:15]}
+
+
+@app.get("/api/prefs")
+def get_prefs(user: dict = Depends(current_user)):
+    return prefs.get(user["id"])
+
+
+@app.put("/api/prefs")
+def put_prefs(body: dict, user: dict = Depends(current_user)):
+    return prefs.save(user["id"], body)
 
 
 @app.post("/api/documents")
@@ -229,7 +242,9 @@ def ask(req: AskReq, user: dict = Depends(current_user)):
         raise HTTPException(400, "Select at least one document")
     for d in req.doc_ids:
         _own(d, user)
-    res = qa.ask(req.question, req.doc_ids, req.top_k, _history(req.history))
+    p = prefs.get(user["id"])
+    res = qa.ask(req.question, req.doc_ids, req.top_k, _history(req.history), prefs.style_hint(p),
+                 steps=p["answer_mode"] == "analytical", followups=p["followups"])
     auth.log_event(user["id"], "ask", "Q&A session", f"“{req.question[:80]}”")
     return res
 
@@ -270,6 +285,8 @@ def overview(doc_id: str, refresh: bool = False, user: dict = Depends(current_us
     _own(doc_id, user)
     if not store.load(doc_id):
         raise HTTPException(404, "Document not ready")
+    if not prefs.get(user["id"])["ai_summaries"]:  # AI summaries turned off in Settings
+        return insights.basic(doc_id, refresh)
     return insights.get(doc_id, refresh)
 
 
@@ -334,6 +351,6 @@ def visual_ask(doc_id: str, page: int, idx: int, req: VisualAskReq, user: dict =
                    "Return only JSON.", images=[visual.crop_png(doc_id, src, page, f["bbox"])], json_mode=True, max_tokens=1200)
     data = llm.parse_json(raw)
     if data and data.get("answer"):
-        return {"answer": str(data["answer"]), "reasoning": [str(s) for s in data.get("reasoning") or []], "mode": "vlm"}
+        return {"answer": str(data["answer"]), "reasoning": llm.as_list(data.get("reasoning")), "mode": "vlm"}
     return {"answer": (raw if raw and not data else None) or "Connect a vision model in Settings to ask questions about figures.\n\n" + res.get("summary", ""),
             "reasoning": [], "mode": "vlm" if raw else "basic"}

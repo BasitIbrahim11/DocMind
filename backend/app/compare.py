@@ -70,8 +70,9 @@ def ask(a_id: str, b_id: str, question: str, history: list[dict] | None = None) 
                                        " Compare the documents explicitly, citing A/B and page numbers.",
                                        images=imgs, json_mode=True, max_tokens=2500))
         if data and data.get("answer"):
-            return {"answer": str(data["answer"]), "reasoning": [str(s) for s in data.get("reasoning_steps") or []][:8],
-                    "comparison": data.get("comparison") or [], "follow_ups": (data.get("follow_ups") or [])[:3],
+            return {"answer": str(data["answer"]), "reasoning": llm.as_list(data.get("reasoning_steps"), 8),
+                    "comparison": [r for r in (data.get("comparison") or []) if isinstance(r, dict)] if isinstance(data.get("comparison"), list) else [],
+                    "follow_ups": llm.as_list(data.get("follow_ups"), 3),
                     "sources": srcs, "mode": "vlm" if imgs else "llm"}
     ea = qa._extractive(question, ha) if ha else "No relevant content found."
     eb = qa._extractive(question, hb) if hb else "No relevant content found."

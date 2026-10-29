@@ -492,6 +492,84 @@ def test_deleting_the_last_admin_promotes_someone():
         assert con.execute("SELECT COUNT(*) FROM users WHERE role='admin'").fetchone()[0] == 1
 
 
+def test_sign_in_with_email_or_full_name():
+    c = new_client()
+    assert c.post("/api/auth/signup", json={"email": "ada@example.com", "password": PW, "name": "Ada  Lovelace"}).status_code == 200
+    c.post("/api/auth/logout")
+    for ident in ("ada@example.com", "ADA@example.com", "Ada Lovelace", "ada lovelace", "  ADA   LOVELACE "):
+        assert new_client().post("/api/auth/login", json={"email": ident, "password": PW}).status_code == 200, ident
+    assert new_client().post("/api/auth/login", json={"email": "Ada Lovelace", "password": "Wrong-pass1"}).status_code == 401
+    assert new_client().post("/api/auth/login", json={"email": "Nobody Here", "password": PW}).status_code == 401
+    # two people may share a name: the password decides which account the name signs in to
+    other = "Different1pass"
+    assert new_client().post("/api/auth/signup", json={"email": "ada2@example.com", "password": other, "name": "Ada Lovelace"}).status_code == 200
+    r1 = new_client().post("/api/auth/login", json={"email": "Ada Lovelace", "password": PW})
+    r2 = new_client().post("/api/auth/login", json={"email": "Ada Lovelace", "password": other})
+    assert r1.json()["user"]["email"] == "ada@example.com" and r2.json()["user"]["email"] == "ada2@example.com"
+    # same name AND same password: refuse to guess, the email always works
+    assert new_client().post("/api/auth/signup", json={"email": "ada3@example.com", "password": PW, "name": "Ada Lovelace"}).status_code == 200
+    amb = new_client().post("/api/auth/login", json={"email": "Ada Lovelace", "password": PW})
+    assert amb.status_code == 401 and "email" in amb.json()["detail"]
+    assert new_client().post("/api/auth/login", json={"email": "ada3@example.com", "password": PW}).json()["user"]["email"] == "ada3@example.com"
+
+
+def test_profile_update():
+    c = new_client()
+    signup(c, "prof@example.com")
+    h = {"X-CSRF-Token": c.get("/api/auth/me").json()["csrf"]}
+    assert c.post("/api/auth/profile", json={"name": "   "}, headers=h).status_code == 400
+    r = c.post("/api/auth/profile", json={"name": "  New   Name "}, headers=h)
+    assert r.status_code == 200 and r.json()["user"]["name"] == "New Name"
+    c.post("/api/auth/logout", headers=h)
+    assert new_client().post("/api/auth/login", json={"email": "new name", "password": PW}).status_code == 200
+
+
+def test_user_preferences():
+    from app import prefs, store
+    c = new_client()
+    signup(c, "prefs@example.com")
+    h = {"X-CSRF-Token": c.get("/api/auth/me").json()["csrf"]}
+    p = c.get("/api/prefs").json()
+    assert p == prefs.DEFAULTS  # a new account starts with the defaults
+    r = c.put("/api/prefs", json={"landing": "ask", "accent": "pink", "detail": 2, "density": "compact",
+                                  "theme": "system", "doc_view": 5, "evil": 1, "show_activity": "yes"}, headers=h).json()
+    assert r["landing"] == "ask" and r["accent"] == "pink" and r["detail"] == 2 and r["density"] == "compact"
+    assert r["theme"] == "light" and r["doc_view"] == "grid" and r["show_activity"] is True and "evil" not in r  # bad values are ignored
+    assert c.get("/api/prefs").json()["landing"] == "ask"  # persisted
+    other = new_client()
+    signup(other, "prefs2@example.com")
+    assert other.get("/api/prefs").json()["landing"] == "dashboard"  # per account
+    assert new_client().get("/api/prefs").status_code == 401
+
+    # answer style reaches the prompt hint
+    assert "brief" in prefs.style_hint({**prefs.DEFAULTS, "answer_mode": "concise"})
+    assert prefs.style_hint(prefs.DEFAULTS) == ""
+
+    # history off: no activity is recorded
+    c.put("/api/prefs", json={"store_history": False}, headers=h)
+    c.post("/api/documents", files={"file": ("h.pdf", pdf_bytes(), "application/pdf")}, headers=h)
+    c.post("/api/ask", json={"question": "anything?", "doc_ids": [c.get("/api/documents").json()[0]["id"]]}, headers=h)
+    assert not [e for e in c.get("/api/dashboard").json()["events"] if e["kind"] != "security"]
+
+    # auto-delete removes only documents older than the chosen period
+    docs = c.get("/api/documents").json()
+    old = docs[0]["id"]
+    meta = store.get_meta(old)
+    store._write_meta(old, {**meta, "created": "2020-01-01T00:00:00+00:00"})
+    fresh = c.post("/api/documents", files={"file": ("f.pdf", pdf_bytes(), "application/pdf")}, headers=h).json()["id"]
+    c.put("/api/prefs", json={"auto_delete_days": 30}, headers=h)
+    left = [d["id"] for d in c.get("/api/documents").json()]
+    assert old not in left and fresh in left
+
+    # AI summaries off: the overview comes from the model-free path and leaves the cached AI overview alone
+    import time as _t
+    while c.get(f"/api/documents/{fresh}").json()["status"] != "ready":
+        _t.sleep(0.2)
+    c.put("/api/prefs", json={"ai_summaries": False}, headers=h)
+    ov = c.get(f"/api/documents/{fresh}/overview").json()
+    assert ov["summary_method"] == "extractive" and (store._dir(fresh) / "overview_basic.json").exists()
+
+
 if __name__ == "__main__":
     failed = 0
     for name, fn in list(globals().items()):

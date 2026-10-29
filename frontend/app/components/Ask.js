@@ -2,6 +2,7 @@
 import { useEffect, useRef, useState } from "react";
 import { Art, AskBar, FeatureCards, SelectCard } from "./AiShell";
 import { Badge, Icon, post } from "./ui";
+import { usePrefs } from "./prefs";
 
 const BASIS = {
   stated: ["Stated in document", "ok"], inferred: ["Inferred from document", "b"],
@@ -10,6 +11,9 @@ const BASIS = {
 
 export function Answer({ m, onSource, onFollow }) {
   const [basis, tone] = BASIS[m.basis] || ["", ""];
+  const { prefs } = usePrefs();
+  const cite = prefs.citation_style; // inline chips | numbered footnotes | hidden (Settings → Citation style)
+  const srcLabel = (s) => `${s.side ? s.side + " · " : ""}${s.doc_name} · p.${s.page}${s.kind !== "text" ? " · " + s.kind : ""}`;
   return (
     <div className="bubble a">
       <div className="txt">{m.answer}</div>
@@ -29,13 +33,18 @@ export function Answer({ m, onSource, onFollow }) {
           <span className="conf" title="Confidence"><i style={{ width: m.confidence * 100 + "%" }} /><em>{Math.round(m.confidence * 100)}%</em></span>
         )}
         {m.mode === "refusal" && <Badge tone="bad">Insufficient evidence</Badge>}
-        {m.sources?.map((s, j) => (
+        {cite === "inline" && m.sources?.map((s, j) => (
           <button key={j} className="src" title={s.snippet} onClick={() => onSource({ ...s, name: s.doc_name })}>
-            <Icon name="eye" size={13} />{s.side ? s.side + " · " : ""}{s.doc_name} · p.{s.page}{s.kind !== "text" ? " · " + s.kind : ""}
+            <Icon name="eye" size={13} />{srcLabel(s)}
           </button>
         ))}
       </div>
-      {m.follow_ups?.length > 0 && (
+      {cite === "footnote" && m.sources?.length > 0 && (
+        <ol className="foot">{m.sources.map((s, j) => (
+          <li key={j}><button title={s.snippet} onClick={() => onSource({ ...s, name: s.doc_name })}>{srcLabel(s)}</button></li>
+        ))}</ol>
+      )}
+      {prefs.followups && m.follow_ups?.length > 0 && (
         <div className="follow">{m.follow_ups.map((f, i) => <button key={i} onClick={() => onFollow(f)}>{f}</button>)}</div>
       )}
     </div>
@@ -109,10 +118,21 @@ const PROMPTS = {
 
 export default function Ask({ ready, sel, onSelect, onSource, go }) {
   const [q, setQ] = useState("");
-  const [msgs, setMsgs] = useState([]);
+  const { prefs, uid } = usePrefs();
+  const CHAT = `docmind.chat.${uid}`;
+  const [msgs, setMsgs] = useState(() => { // "Save chat history" (Settings): the conversation survives leaving the page
+    if (!prefs.save_chat) return [];
+    try { return JSON.parse(localStorage.getItem(CHAT) || "[]"); } catch { return []; }
+  });
   const [busy, setBusy] = useState(false);
   const [hint, setHint] = useState("");
   const end = useRef();
+  useEffect(() => {
+    try {
+      if (prefs.save_chat && msgs.length) localStorage.setItem(CHAT, JSON.stringify(msgs.slice(-60)));
+      else localStorage.removeItem(CHAT);
+    } catch {}
+  }, [msgs, prefs.save_chat]);
   useEffect(() => { end.current?.scrollIntoView({ behavior: "smooth", block: "end" }); }, [msgs, busy]);
   useEffect(() => { // a question sent from the search box or from Insights
     const pre = sessionStorage.getItem("docmind.q");

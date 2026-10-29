@@ -77,7 +77,7 @@ export default function Auth({ onAuthed, resetToken }) {
       } else if (mode === "signup") {
         await post("/auth/signup", { name: name.trim(), email, password, login: false });
         go("signin");
-        setInfo("Account created. Sign in with your email and password.");
+        setInfo("Account created. Sign in with your email or full name and your password.");
       } else if (mode === "mfa") {
         finish(await post("/auth/login/mfa", { mfa_token: mfaToken, code, remember }));
       } else if (mode === "forgot") {
@@ -136,9 +136,13 @@ export default function Auth({ onAuthed, resetToken }) {
       {signup && <Field id="name" label="Full name" icon="user" type="text" autoComplete="off" required
         maxLength={80} value={name} onChange={(e) => setName(e.target.value)} placeholder="Enter your full name" />}
 
-      {(mode === "signin" || signup || mode === "forgot") && (
+      {(signup || mode === "forgot") && (
         <Field id="email" label="Email address" icon="mail" type="email" autoComplete="off" required
           value={email} onChange={(e) => setEmail(e.target.value)} placeholder="you@example.com" />
+      )}
+      {mode === "signin" && (
+        <Field id="login" label="Email or full name" icon="user" type="text" autoComplete="off" required maxLength={254}
+          value={email} onChange={(e) => setEmail(e.target.value)} placeholder="you@example.com or your full name" />
       )}
 
       {(mode === "signin" || signup || mode === "reset") && (

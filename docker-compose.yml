@@ -5,7 +5,7 @@ services:
     environment:
       # Empty = auto-detect Ollama on the host (localhost, then host.docker.internal)
       - DOCMIND_LLM_BASE_URL=${DOCMIND_LLM_BASE_URL:-}
-      - DOCMIND_LLM_MODEL=${DOCMIND_LLM_MODEL:-qwen3-vl:8b}
+      - DOCMIND_LLM_MODEL=${DOCMIND_LLM_MODEL:-qwen3-vl:8b-instruct}
       - DOCMIND_LLM_API_KEY=${DOCMIND_LLM_API_KEY:-none}
       - DOCMIND_LLM_VISION=${DOCMIND_LLM_VISION:-1}
       - DOCMIND_LLM_DISABLE=${DOCMIND_LLM_DISABLE:-0}
@@ -27,6 +27,15 @@ services:
     extra_hosts: ["host.docker.internal:host-gateway"]
     volumes: ["docmind-data:/app/data"]
     ports: ["127.0.0.1:8000:8000"]  # the UI proxies API calls internally; keep the API off the network
+  # Linux only, opt-in: docker compose --profile host-ollama up --build
+  # Ollama normally listens on 127.0.0.1 only, which containers cannot reach. This tiny forwarder runs on the host network and
+  # republishes it on the Docker bridge address (default 172.17.0.1:11435 — set DOCMIND_BRIDGE_IP if your docker0 address differs) — visible to your containers, not to your LAN.
+  ollama-bridge:
+    profiles: ["host-ollama"]
+    image: alpine/socat
+    network_mode: host
+    restart: unless-stopped
+    command: TCP-LISTEN:11435,fork,reuseaddr,bind=${DOCMIND_BRIDGE_IP:-172.17.0.1} TCP:127.0.0.1:11434
   frontend:
     build:
       context: ./frontend
