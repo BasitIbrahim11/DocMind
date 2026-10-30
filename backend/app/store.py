@@ -10,11 +10,12 @@ from datetime import datetime, timezone
 
 import numpy as np
 
-from . import auth, config, embeddings, parser, visual
+from . import auth, config, embeddings, llm, parser, retrieval, visual
 
 _lock = threading.Lock()
 _cache_lock = threading.Lock()
-_cache: dict[str, dict] = {}
+_cache: dict[str, dict] = {}  # doc id -> loaded document (insertion-ordered: oldest first)
+CACHE_DOCS = 24
 
 
 def _dir(doc_id):
@@ -136,6 +137,11 @@ def recover() -> None:
 
 
 def process(doc_id: str):
+    with llm.background():  # indexing never delays an interactive question
+        _process(doc_id)
+
+
+def _process(doc_id: str):
     try:
         meta = get_meta(doc_id)
         d = _dir(doc_id)
@@ -204,9 +210,12 @@ def load(doc_id: str) -> dict | None:
         emb = embeddings.embed([f"{c['section']}\n{c['text']}" for c in chunks])
         _atomic_npy(d / "emb.npy", emb)
         _set_meta(doc_id, embed=embeddings.signature())
-    data = {"chunks": chunks, "pages": pages, "emb": emb, "meta": get_meta(doc_id)}
+    data = {"chunks": chunks, "pages": pages, "emb": emb, "meta": get_meta(doc_id),
+            "index": retrieval.VectorIndex(emb), "bm25": retrieval.BM25([f"{c['section']} {c['text']}" for c in chunks])}
     with _cache_lock:
         _cache[doc_id] = data
+        while len(_cache) > CACHE_DOCS:
+            _cache.pop(next(iter(_cache)))
     return data
 
 
@@ -224,19 +233,26 @@ def page_image(doc_id: str, page: int) -> bytes | None:
 
 
 def retrieve(question: str, doc_ids: list[str], k: int = 6) -> list[dict]:
+    """Hybrid search over the given documents: dense vectors + BM25, merged by reciprocal-rank fusion."""
     docs = [(i, load(i)) for i in doc_ids]
     docs = [(i, d) for i, d in docs if d and len(d["chunks"])]
     if not docs:
         return []
-    chunks = [c for _, d in docs for c in d["chunks"]]
-    mat = np.vstack([d["emb"] for _, d in docs])
-    q = embeddings.embed([question])[0]
-    hits = embeddings.search(mat, q, k)
-    out = []
+    q = embeddings.embed([question], query=True)[0]
+    cands = []  # (doc position, chunk index, dense cosine, bm25)
+    for di, (_, d) in enumerate(docs):
+        dense = dict(d["index"].search(q, k * 3))
+        lex = d["bm25"].scores(question)
+        for ci in set(dense) | {int(x) for x in np.argsort(-lex)[:k * 3] if lex[x] > 0}:
+            cands.append((di, ci, dense[ci] if ci in dense else float(d["emb"][ci] @ q), float(lex[ci])))
+    by_dense = sorted(range(len(cands)), key=lambda x: -cands[x][2])
+    by_lex = [x for x in sorted(range(len(cands)), key=lambda x: -cands[x][3]) if cands[x][3] > 0]
+    fused = retrieval.fuse([by_dense, by_lex])
     names = {i: d["meta"]["name"] for i, d in docs}
-    for idx, score in hits:
-        c = dict(chunks[idx])
-        c["score"] = score
-        c["doc_name"] = names[c["doc_id"]]
+    out = []
+    for x in sorted(fused, key=lambda x: -fused[x])[:k]:
+        di, ci, dense_s, lex_s = cands[x]
+        c = dict(docs[di][1]["chunks"][ci])
+        c.update(score=embeddings.calibrate(dense_s), bm25=round(lex_s, 3), rrf=round(fused[x], 5), doc_name=names[c["doc_id"]])
         out.append(c)
     return out

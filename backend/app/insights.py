@@ -96,15 +96,15 @@ def build(doc_id: str) -> dict:
             limit = min(len(texts), 60)
             for s in range(0, limit, 6):
                 body = "\n\n".join(f"--- page {n + 1} ---\n{_flat(texts[n], 1400)}" for n in range(s, min(s + 6, limit)))
-                res = llm.parse_json(llm.chat('Summarize each page in one sentence. JSON: {"pages":[{"page":int,"summary":str}]}\n\n' + body,
-                                              "Return only JSON.", json_mode=True, max_tokens=900))
+                res = llm.chat_json('Summarize each page in one sentence. JSON: {"pages":[{"page":int,"summary":str}]}\n\n' + body,
+                                    max_tokens=900)
                 for it in (res or {}).get("pages", []):
                     try:
                         ov["page_summaries"][str(int(it["page"]))] = str(it["summary"])
                     except Exception:
                         pass
             digest = "\n".join(f"p{k}: {v}" for k, v in ov["page_summaries"].items())[:9000]
-            res = llm.parse_json(llm.chat(
+            res = llm.chat_json(
                 "You are a senior analyst. First reason about the document as a whole, then reply as JSON: "
                 '{"reasoning": [str] (3-6 steps of how you reached your conclusions), "document_type": str, '
                 '"summary": str (5-8 sentences: purpose, main findings, conclusions), "key_entities": [str], '
@@ -112,7 +112,7 @@ def build(doc_id: str) -> dict:
                 '"key_findings": [str], "risks": [str] (issues, gaps, inconsistencies), "opportunities": [str], '
                 '"recommendations": [str] (concrete actions), "suggested_questions": [str] (6 insightful questions a reader should ask)}\n\n'
                 + (f"Heuristic facts: {ov['key_metrics']}\n\n" if ov["key_metrics"] else "") + digest,
-                "Return only JSON.", json_mode=True, max_tokens=2500))
+                max_tokens=2200)
             if res:
                 for k in ("document_type", "summary"):
                     if res.get(k):

@@ -130,6 +130,7 @@ def build_chunks(doc_id: str, pages: list[dict], max_chars: int = 900) -> list[d
             buf = []
 
     for p in pages:
+        flush()  # a chunk never spans pages, so its citation points at the page its text is on
         fi = 0
         for e in p["elements"]:
             if e["kind"] == "heading":
@@ -149,8 +150,6 @@ def build_chunks(doc_id: str, pages: list[dict], max_chars: int = 900) -> list[d
                 if sum(map(len, buf)) + len(e["text"]) > max_chars:
                     flush(); buf_page = p["page"]
                 buf.append(e["text"])
-        if p["page"] != buf_page:
-            flush()
     flush()
     return chunks
 

@@ -88,7 +88,7 @@ def _ask_extractive(question: str, doc_ids: list[str], k: int = 6, hint: str = "
         prompt = (f"Evidence excerpts:\n{ctx}\n\nQuestion: {question}\n\n"
                   'Reply as JSON: {"answerable": bool, "answer": str, "expression": str|null, '
                   '"pages": [int, ...], "visual_evidence": str|null}')
-        data = llm.parse_json(llm.chat(prompt, (SYSTEM + " " + hint).strip(), images=imgs, json_mode=True))
+        data = llm.chat_json(prompt, (SYSTEM + " " + hint).strip(), imgs, max_tokens=900)
         if data:
             if data.get("answerable") is False:
                 return {"answer": NO_INFO, "grounded": False, "confidence": 0.0, "sources": _sources(hits[:2]),
@@ -180,8 +180,7 @@ def _reason(question: str, doc_ids: list[str], hits: list[dict], history: list[d
               (', "follow_ups": [str, str, str]' if followups else '') + '}')
     prompt = ("\n\n".join(parts)[:20000] + (f"\n\nConversation so far:\n{hist}" if hist else "") +
               f"\n\nQuestion: {question}\n\nReply as JSON: {schema}")
-    data = llm.parse_json(llm.chat(prompt, (REASON_SYSTEM + " " + hint).strip(), images=imgs, json_mode=True,
-                                   max_tokens=1600 if steps else 700, think=steps))
+    data = llm.chat_json(prompt, (REASON_SYSTEM + " " + hint).strip(), imgs, max_tokens=1500 if steps else 800)
     if not data or not data.get("answer"):
         return None
     answer = str(data["answer"]).strip()
@@ -234,3 +233,17 @@ def _sources(hits: list[dict]) -> list[dict]:
                     "snippet": h["text"][:300], "score": round(h.get("relevance", h["score"]), 3),
                     "bbox": h["bbox"]})
     return out
+
+
+def search(query: str, doc_ids: list[str], k: int = 12) -> list[dict]:
+    """Semantic + keyword search over the given documents; one result per matching passage, best first."""
+    hits = _rerank(query, store.retrieve(query, doc_ids, k * 2))
+    qk = set(embeddings.keywords(query))
+    out = []
+    for h in hits:
+        if h["relevance"] < 0.08 and h["overlap"] == 0:
+            continue
+        out.append({"doc_id": h["doc_id"], "doc_name": h["doc_name"], "page": h["page"], "kind": h["kind"], "section": h["section"],
+                    "snippet": h["text"][:420], "relevance": round(min(1.0, h["relevance"] * 1.6), 3), "bbox": h["bbox"],
+                    "terms": sorted(qk & set(embeddings.keywords(h["text"])))})
+    return out[:k]

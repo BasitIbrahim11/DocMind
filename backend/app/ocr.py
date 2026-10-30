@@ -1,12 +1,13 @@
-"""OCR chain: RapidOCR (PaddleOCR models via ONNX) -> pytesseract -> VLM transcription -> nothing."""
-import io
-
-from . import llm
+"""OCR for scanned pages. RapidOCR (PaddleOCR models on ONNX, CPU) is fast; Qwen3-VL transcribes layout, tables and
+handwriting better. `auto` runs RapidOCR first and hands low-confidence pages to the VLM."""
+from . import config, llm
 
 _engine = {"rapid": None, "tried": False}
+LOW_CONFIDENCE = 0.80
 
 
-def _rapid(png: bytes) -> str | None:
+def _rapid(png: bytes) -> tuple[str, float] | None:
+    """Returns (text, mean confidence), or None when RapidOCR isn't installed."""
     if not _engine["tried"]:
         _engine["tried"] = True
         try:
@@ -18,39 +19,39 @@ def _rapid(png: bytes) -> str | None:
         return None
     res, _ = _engine["rapid"](png)
     if not res:
-        return ""
+        return "", 0.0
     # sort boxes top-to-bottom, left-to-right, group into lines
     items = sorted(((b[0][1], b[0][0], t) for b, t, _ in res))
     lines, cur, last = [], [], None
-    for y, x, t in items:
+    for y, _x, t in items:
         if last is not None and abs(y - last) > 12:
-            lines.append(" ".join(cur)); cur = []
-        cur.append(t); last = y
+            lines.append(" ".join(cur))
+            cur = []
+        cur.append(t)
+        last = y
     if cur:
         lines.append(" ".join(cur))
-    return "\n".join(lines)
-
-
-def _tesseract(png: bytes) -> str | None:
-    try:
-        import pytesseract
-        from PIL import Image
-        return pytesseract.image_to_string(Image.open(io.BytesIO(png)))
-    except Exception:
-        return None
+    return "\n".join(lines), sum(float(s) for _, _, s in res) / len(res)
 
 
 def _vlm(png: bytes) -> str | None:
-    return llm.chat("Transcribe all text on this page faithfully. Render tables as markdown. Output only the text.",
-                    images=[png], max_tokens=3000)
+    return llm.chat("Transcribe all text on this page faithfully, in reading order. Render tables as markdown tables. "
+                    "Output only the transcription.", images=[png], max_tokens=3000)
 
 
 def ocr_image(png: bytes) -> tuple[str, str]:
-    for name, fn in (("rapidocr", _rapid), ("tesseract", _tesseract), ("vlm", _vlm)):
+    """Returns (text, engine name)."""
+    mode = config.OCR_ENGINE
+    if mode != "vlm":
         try:
-            t = fn(png)
+            r = _rapid(png)
         except Exception:
-            t = None
-        if t is not None:
-            return t.strip(), name
-    return "", "none"
+            r = None
+        if r is not None and (mode == "rapidocr" or not llm.available() or (r[0] and r[1] >= LOW_CONFIDENCE)):
+            return r[0].strip(), "rapidocr"
+    else:
+        r = None
+    t = _vlm(png) if llm.vision() else None
+    if t:
+        return t.strip(), "vlm"
+    return (r[0].strip(), "rapidocr") if r is not None else ("", "none")

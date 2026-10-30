@@ -1,5 +1,22 @@
+# environments and build output
 .venv/
 node_modules/
 .next/
 __pycache__/
+*.pyc
+.pytest_cache/
+*.tsbuildinfo
+next-env.d.ts
+coverage/
+
+# runtime data (accounts, documents, indexes, settings) and secrets
 backend/data/
+.env
+.env.*
+!.env.example
+
+# editor / tool state
+.claude/
+.vscode/
+.idea/
+.DS_Store

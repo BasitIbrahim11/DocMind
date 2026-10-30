@@ -1,50 +1,43 @@
+# docker compose up --build   →   http://localhost:3000
+# GPU: requires the NVIDIA Container Toolkit. Without a GPU, comment out the `deploy` block and set DOCMIND_DEVICE=cpu (slow) or DOCMIND_LLM_DISABLE=1.
+name: docmind
 services:
-  backend:
-    build: ./backend
+  docmind:
+    build: .
+    image: docmind:latest
+    init: true
     restart: unless-stopped
+    ports:
+      - "${DOCMIND_PORT:-3000}:3000"
     environment:
-      # Empty = auto-detect Ollama on the host (localhost, then host.docker.internal)
-      - DOCMIND_LLM_BASE_URL=${DOCMIND_LLM_BASE_URL:-}
-      - DOCMIND_LLM_MODEL=${DOCMIND_LLM_MODEL:-qwen3-vl:8b-instruct}
-      - DOCMIND_LLM_API_KEY=${DOCMIND_LLM_API_KEY:-none}
-      - DOCMIND_LLM_VISION=${DOCMIND_LLM_VISION:-1}
-      - DOCMIND_LLM_DISABLE=${DOCMIND_LLM_DISABLE:-0}
-      - DOCMIND_EMBED_MODEL=${DOCMIND_EMBED_MODEL:-}
-      - DOCMIND_MIN_EVIDENCE=${DOCMIND_MIN_EVIDENCE:-0.18}
-      # --- accounts ---
-      - DOCMIND_TRUST_PROXY=1  # the UI proxy is the only client, so X-Forwarded-For is the real browser address
-      - DOCMIND_PUBLIC_URL=${DOCMIND_PUBLIC_URL:-http://localhost:3000}  # base of the links in reset emails
-      - DOCMIND_CORS_ORIGINS=${DOCMIND_CORS_ORIGINS:-http://localhost:3000,http://127.0.0.1:3000}
-      - DOCMIND_ALLOW_SIGNUP=${DOCMIND_ALLOW_SIGNUP:-1}
-      - DOCMIND_COOKIE_SECURE=${DOCMIND_COOKIE_SECURE:-auto}  # set to 1 when serving over HTTPS
-      - DOCMIND_SECRET_KEY=${DOCMIND_SECRET_KEY:-}  # empty = generated into the data volume
-      - DOCMIND_SMTP_HOST=${DOCMIND_SMTP_HOST:-}  # empty = "forgot password" disabled
-      - DOCMIND_SMTP_PORT=${DOCMIND_SMTP_PORT:-587}
-      - DOCMIND_SMTP_USER=${DOCMIND_SMTP_USER:-}
-      - DOCMIND_SMTP_PASSWORD=${DOCMIND_SMTP_PASSWORD:-}
-      - DOCMIND_SMTP_FROM=${DOCMIND_SMTP_FROM:-}
-      - DOCMIND_SMTP_STARTTLS=${DOCMIND_SMTP_STARTTLS:-1}
-    extra_hosts: ["host.docker.internal:host-gateway"]
-    volumes: ["docmind-data:/app/data"]
-    ports: ["127.0.0.1:8000:8000"]  # the UI proxies API calls internally; keep the API off the network
-  # Linux only, opt-in: docker compose --profile host-ollama up --build
-  # Ollama normally listens on 127.0.0.1 only, which containers cannot reach. This tiny forwarder runs on the host network and
-  # republishes it on the Docker bridge address (default 172.17.0.1:11435 — set DOCMIND_BRIDGE_IP if your docker0 address differs) — visible to your containers, not to your LAN.
-  ollama-bridge:
-    profiles: ["host-ollama"]
-    image: alpine/socat
-    network_mode: host
-    restart: unless-stopped
-    command: TCP-LISTEN:11435,fork,reuseaddr,bind=${DOCMIND_BRIDGE_IP:-172.17.0.1} TCP:127.0.0.1:11434
-  frontend:
-    build:
-      context: ./frontend
-      args:
-        DOCMIND_BACKEND_URL: http://backend:8000
-    restart: unless-stopped
-    ports: ["3000:3000"]
-    depends_on:
-      backend:
-        condition: service_healthy
+      DOCMIND_MODEL_ID: ${DOCMIND_MODEL_ID:-Qwen/Qwen3-VL-8B-Instruct}
+      DOCMIND_QUANT: ${DOCMIND_QUANT:-auto}                  # auto | 4bit | 8bit | none
+      DOCMIND_MAX_IMAGE_TOKENS: ${DOCMIND_MAX_IMAGE_TOKENS:-1024}
+      DOCMIND_PRELOAD: ${DOCMIND_PRELOAD:-1}                 # load the model at startup instead of on the first question
+      DOCMIND_IDLE_UNLOAD_S: ${DOCMIND_IDLE_UNLOAD_S:-0}     # >0 frees the GPU after that many idle seconds
+      DOCMIND_EMBED_MODEL: ${DOCMIND_EMBED_MODEL:-BAAI/bge-small-en-v1.5}
+      DOCMIND_LLM_DISABLE: ${DOCMIND_LLM_DISABLE:-0}
+      DOCMIND_PUBLIC_URL: ${DOCMIND_PUBLIC_URL:-http://localhost:3000}
+      DOCMIND_COOKIE_SECURE: ${DOCMIND_COOKIE_SECURE:-auto}  # set 1 behind HTTPS
+      DOCMIND_ALLOW_SIGNUP: ${DOCMIND_ALLOW_SIGNUP:-1}
+      DOCMIND_SECRET_KEY: ${DOCMIND_SECRET_KEY:-}
+      DOCMIND_SMTP_HOST: ${DOCMIND_SMTP_HOST:-}
+      DOCMIND_SMTP_PORT: ${DOCMIND_SMTP_PORT:-587}
+      DOCMIND_SMTP_USER: ${DOCMIND_SMTP_USER:-}
+      DOCMIND_SMTP_PASSWORD: ${DOCMIND_SMTP_PASSWORD:-}
+      DOCMIND_SMTP_FROM: ${DOCMIND_SMTP_FROM:-}
+      NVIDIA_VISIBLE_DEVICES: all
+    volumes:
+      - docmind-data:/data      # accounts, documents, indexes, settings (back up together with .secret_key)
+      - docmind-models:/models  # Hugging Face cache: the 17 GB of model weights download once
+    deploy:
+      resources:
+        reservations:
+          devices:
+            - driver: nvidia
+              count: 1
+              capabilities: [gpu]
+
 volumes:
   docmind-data:
+  docmind-models:

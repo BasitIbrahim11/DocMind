@@ -1,0 +1,91 @@
+@tailwind base;
+@tailwind components;
+@tailwind utilities;
+
+@layer base {
+  :root {
+    --background: 228 40% 97%;
+    --foreground: 230 38% 18%;
+    --card: 0 0% 100%;
+    --card-foreground: 230 38% 18%;
+    --popover: 0 0% 100%;
+    --popover-foreground: 230 38% 18%;
+    --primary: 240 83% 63%;
+    --primary-foreground: 0 0% 100%;
+    --primary-soft: 245 90% 96%;
+    --secondary: 228 40% 95%;
+    --secondary-foreground: 230 38% 22%;
+    --muted: 228 40% 95%;
+    --muted-foreground: 229 16% 45%;
+    --accent: 228 40% 94%;
+    --accent-foreground: 230 38% 18%;
+    --destructive: 351 66% 53%;
+    --destructive-foreground: 0 0% 100%;
+    --destructive-soft: 351 80% 95%;
+    --success: 158 78% 34%;
+    --success-soft: 156 55% 93%;
+    --warning: 38 88% 44%;
+    --warning-soft: 40 90% 92%;
+    --info: 217 91% 60%;
+    --info-soft: 217 100% 95%;
+    --border: 228 30% 91%;
+    --input: 228 30% 88%;
+    --ring: 240 83% 63%;
+    --radius: 0.875rem;
+    --sidebar: 232 50% 15%;
+    --sidebar-foreground: 232 45% 85%;
+    --sidebar-muted: 232 25% 62%;
+    --sidebar-border: 232 30% 24%;
+    --pad: 1.5rem; /* card density: compact / default / comfortable */
+  }
+  .dark {
+    --background: 232 38% 8%;
+    --foreground: 228 30% 94%;
+    --card: 232 32% 12%;
+    --card-foreground: 228 30% 94%;
+    --popover: 232 32% 13%;
+    --popover-foreground: 228 30% 94%;
+    --primary-soft: 240 40% 20%;
+    --secondary: 232 28% 17%;
+    --secondary-foreground: 228 30% 92%;
+    --muted: 232 28% 16%;
+    --muted-foreground: 229 16% 66%;
+    --accent: 232 28% 19%;
+    --accent-foreground: 228 30% 94%;
+    --destructive-soft: 351 45% 20%;
+    --success: 158 64% 52%;
+    --success-soft: 158 40% 16%;
+    --warning: 38 92% 58%;
+    --warning-soft: 38 50% 17%;
+    --info: 217 91% 68%;
+    --info-soft: 217 50% 20%;
+    --border: 232 25% 20%;
+    --input: 232 25% 24%;
+    --sidebar: 232 45% 7%;
+    --sidebar-border: 232 30% 16%;
+  }
+  html[data-density="compact"] { --pad: 1rem; }
+  html[data-density="comfortable"] { --pad: 1.875rem; }
+
+  * { @apply border-border; }
+  html { -webkit-text-size-adjust: 100%; }
+  body { @apply bg-background text-foreground antialiased; font-feature-settings: "cv11", "ss01"; }
+  ::selection { background: hsl(var(--primary) / .25); }
+  :focus-visible { @apply outline-none ring-2 ring-ring/60 ring-offset-2 ring-offset-background; }
+  ::-webkit-scrollbar { width: 10px; height: 10px; }
+  ::-webkit-scrollbar-thumb { background: hsl(var(--border)); border-radius: 8px; border: 2px solid transparent; background-clip: content-box; }
+  ::-webkit-scrollbar-thumb:hover { background: hsl(var(--muted-foreground) / .5); background-clip: content-box; border: 2px solid transparent; }
+}
+
+@layer components {
+  .card-pad { padding: var(--pad); }
+  .surface { @apply rounded-xl border bg-card text-card-foreground shadow-card; }
+  .skeleton { @apply relative overflow-hidden rounded-md bg-muted; }
+  .skeleton::after { content: ""; @apply absolute inset-0 -translate-x-full; background: linear-gradient(90deg, transparent, hsl(var(--foreground) / .06), transparent); animation: shimmer 1.4s infinite; }
+  .dot-typing > i { @apply inline-block h-1.5 w-1.5 rounded-full bg-primary animate-bounce3; }
+  .dot-typing > i:nth-child(2) { animation-delay: .16s; }
+  .dot-typing > i:nth-child(3) { animation-delay: .32s; }
+  .json-key { color: hsl(var(--primary)); }
+  .json-str { color: hsl(var(--success)); }
+  .json-num { color: hsl(var(--warning)); }
+}

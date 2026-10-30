@@ -1,0 +1,14 @@
+.git
+.venv
+**/node_modules
+**/.next
+**/__pycache__
+**/*.pyc
+.pytest_cache
+backend/data
+docs
+samples
+*.png
+!frontend/public/*.png
+.claude
+.env

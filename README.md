@@ -1,120 +1,151 @@
 # DocMind — Multimodal Document Intelligence
 
-Upload PDFs/scans, ask questions, get answers with page-level citations, extract validated JSON, and compare documents.
+Upload PDFs and scans, then ask questions with page-level citations, extract validated JSON, compare versions, search the whole library, understand charts and find personal data — all powered by a **local Qwen3-VL-8B-Instruct** vision-language model. Documents never leave your machine.
 
-**Stack:** FastAPI + PyMuPDF (backend) · Next.js (frontend) · Qwen3-VL via any OpenAI-compatible server (optional) · RapidOCR/PaddleOCR models (optional) · FAISS (optional).
+![Dashboard](docs/screenshots/dashboard.png)
 
-## Run (Windows / macOS / Linux — no Docker, no GPU)
+**Stack** — Next.js 14 · TypeScript · Tailwind CSS · shadcn/ui · FastAPI · PyMuPDF · Qwen3-VL (Hugging Face transformers, 4-bit NF4) · BGE embeddings + BM25 + FAISS · RapidOCR · SQLite
 
-Requires Python 3.10+ and Node.js 18.17+.
-
-```
-python run.py                # first run installs everything, then starts both servers
-python run.py --optional     # also installs OCR (scanned pages), FAISS, sentence-transformers
-python run.py --prod         # optimized frontend build
-```
-
-UI: http://localhost:3000 · API docs: http://localhost:8000/docs
-
-Docker is optional: `docker compose up --build`. The UI is on :3000; the API is published on `127.0.0.1:8000` only.
-
-- **Model from a container:** the backend auto-detects Ollama on the host via `host.docker.internal`. Ollama's default (`127.0.0.1:11434`) is not reachable from a container. Pick one:
-  - **Linux, no Ollama changes:** `docker compose --profile host-ollama up --build` starts a tiny forwarder that republishes Ollama on the Docker bridge address only (`172.17.0.1:11435`, not your LAN). Set `DOCMIND_BRIDGE_IP` if your `docker0` address differs.
-  - Make Ollama listen on an address containers can reach (`OLLAMA_HOST=0.0.0.0:11434` — this exposes it to your network, firewall accordingly), or
-  - set `DOCMIND_LLM_BASE_URL` to any OpenAI-compatible endpoint.
-
-  Without a model DocMind runs in extractive mode. The sidebar shows "Model: …" once a model is connected.
-- **Neural embeddings** (large PyTorch install) are opt-in: `docker compose build --build-arg WITH_EMBEDDINGS=1`, then set `DOCMIND_EMBED_MODEL`.
-- The frontend's backend URL is fixed at image build time (`DOCMIND_BACKEND_URL` build arg).
-- Ollama's default context window is small; for whole-document reasoning set `OLLAMA_CONTEXT_LENGTH=16384` (or higher).
-- If image builds stall on a tethered or throttled link, build with host networking: `docker build --network host -t docmind_1-backend ./backend`.
-
-## Graceful degradation
-
-| Capability | Full | Fallback |
-|---|---|---|
-| Answering | VLM reads text + page images, computes via safe calculator | Extractive answer from top passages |
-| OCR | RapidOCR → Tesseract → VLM transcription | Scanned pages stay unindexed |
-| Embeddings | `DOCMIND_EMBED_MODEL=BAAI/bge-small-en-v1.5` | Built-in hashing embeddings |
-| Vector search | FAISS | NumPy |
-| Hardware | GPU server for the VLM | CPU only |
-
-## Enabling Qwen3-VL
-
-Any OpenAI-compatible endpoint works. With Ollama (CPU or GPU, all OSes): `ollama pull qwen3-vl:8b-instruct` — it is auto-detected at `localhost:11434`. Prefer the **`-instruct`** tag: the plain `qwen3-vl:8b` tag is the *thinking* edition, which spends 20–60 s reasoning before every answer. (If only the thinking edition is installed DocMind still works, just slower.) For remote/other servers (vLLM, LM Studio, cloud GPU):
-
-```
-DOCMIND_LLM_BASE_URL=http://host:8000/v1
-DOCMIND_LLM_MODEL=Qwen/Qwen3-VL-8B-Instruct
-DOCMIND_LLM_API_KEY=...
-```
-
-Other settings: `DOCMIND_DATA`, `DOCMIND_MIN_EVIDENCE` (hallucination gate), `DOCMIND_LLM_DISABLE=1`, `DOCMIND_LLM_VISION=0`.
-
-## Accounts and security
-
-Everything sits behind sign-in. Create an account on the first screen; **the first account becomes the administrator** (only admins see the *AI model connection* card at the bottom of Settings, which controls the model endpoint and API key). Each user only ever sees their own documents.
-
-**Signing in:** use your email address **or the full name** you gave at signup. Names aren't unique, so a name is matched against every account that has it and your password decides which one you get; if two accounts share both a name and a password, sign in with the email.
-
-## Settings
-
-*Settings* holds per-account preferences, saved to the server the moment you change them (so they follow you across devices): default landing page and document view, theme (light/dark), accent colour, card density, AI summaries, follow-up suggestions, visual intelligence, document-type detection, citation style, answer mode and detail level (these shape the instructions sent to the model), activity history, chat history, thumbnails, auto-delete of old documents, and which notifications appear. `GET/PUT /api/prefs` serves them.
-
-- **Passwords:** full name + email + password, 8–128 characters with at least one number and one uppercase letter, checked against a short common-password list. "Keep me signed in" at sign-in makes the session persist across browser restarts. Stored as Argon2id hashes.
-- **Sessions:** restarting the server signs everyone out. A random token in an `HttpOnly`, `SameSite=Lax` cookie; only its hash is stored server-side, so sessions can be revoked. They expire after 7 days idle or 30 days total. Changing the password, enabling/disabling two-factor, or resetting by email signs other devices out; **Account → Signed-in devices** lists them.
-- **Two-factor (TOTP):** Account → *Set up two-factor*, scan the QR code with any authenticator app. 10 one-time recovery codes are shown once. Codes can't be replayed; authenticator secrets are encrypted at rest.
-- **Password reset by email:** needs an SMTP server (below). Links are single-use, valid 30 minutes, and never reveal whether an address has an account.
-- **Abuse protection:** sign-in, 2FA, reset and signup attempts are rate-limited with temporary lockouts (per account+address, per account, and per address). Every state-changing request needs a CSRF token. Recent security events are listed under Account.
-- **Delete account** removes the account and all its documents.
-
-| Variable | Purpose |
-|---|---|
-| `DOCMIND_STORAGE_QUOTA_MB` | Per-user storage limit shown in the dashboard sidebar and enforced on upload (default 20480 = 20 GB; `0` = unlimited) |
-| `DOCMIND_ALLOW_SIGNUP=0` | Close public signup (the very first account is always allowed) |
-| `DOCMIND_SMTP_HOST`, `_PORT` (587), `_USER`, `_PASSWORD`, `_FROM`, `_STARTTLS` (1) | Enable "Forgot password?" emails (port 465 uses implicit TLS) |
-| `DOCMIND_PUBLIC_URL` | Address users open DocMind at; used in reset links (default `http://localhost:3000`) |
-| `DOCMIND_COOKIE_SECURE=1` | Mark the session cookie `Secure` — **set this when serving over HTTPS** |
-| `DOCMIND_CORS_ORIGINS` | Extra browser origins allowed to call the API directly (default: localhost:3000) |
-| `DOCMIND_TRUST_PROXY=1` | Read the client address from `X-Forwarded-For`; `run.py` and Docker set it because the UI proxy is the only client |
-| `DOCMIND_SECRET_KEY` | Fernet key protecting authenticator secrets (generated into `DATA/.secret_key` if unset) |
-
-Notes for operators:
-
-- Accounts live in `DATA/auth.db`. **Back it up together with `DATA/.secret_key`**: without the key, authenticator codes stop working (recovery codes still do).
-- Terminate TLS in front of the UI (reverse proxy) and set `DOCMIND_COOKIE_SECURE=1`; passwords and cookies must not travel over plain HTTP outside localhost.
-- Documents uploaded before accounts existed have no owner and are not visible to anyone.
-- Without email, a forgotten password can't be reset by the user. Someone with shell access can delete that user's row in `auth.db`, after which they can sign up again (their old documents stay orphaned and invisible).
-
-## Dashboard
-
-The dashboard shows your own documents only: totals with this-week changes, the document library (list/grid, view, ask, delete), document-type / page-count / content charts, storage used vs. quota, and a recent-activity feed (uploads indexed, summaries, tables, figures, Q&A, extractions, comparisons). The top-bar search finds documents or sends a question to *Ask & Reason* (`Ctrl+K`); the bell lists recent activity. `GET /api/dashboard` serves these numbers.
+---
 
 ## Features
 
-- Whole-document reasoning: at upload DocMind builds an overview (type, summary, key metrics, outline, page summaries). Questions are answered over that overview plus full/relevant pages, tables, chart analyses and page images, so it can infer, combine and calculate, not just quote. Each answer states its basis (stated / inferred / outside knowledge / not in document), shows reasoning steps, confidence, citations and follow-up questions.
-- Visual intelligence: raster images and vector charts are detected, cropped and analysed (type, axes, data series, trends, insights); chart data is indexed for search; ask questions about any single figure.
-- Comparison Q&A: ask free-form questions across two documents and get an A/B comparison table, alongside the page-by-page diff.
-- Layout-aware parsing: headings, paragraphs, tables (as Markdown), figures + captions, scanned-page OCR.
-- Hybrid retrieval (embeddings + keyword overlap), multi-document.
-- Citations with page image viewer and bounding-box highlight.
-- Hallucination control: refuses when evidence is weak; verifies answer terms/numbers against evidence.
-- Structured extraction: invoice schema (Pydantic-validated, arithmetic checks) or custom fields.
-- Document comparison: page alignment + line diff + optional LLM summary.
+| | |
+|---|---|
+| **Ask & Reason** | Whole-document reasoning over text, tables, charts and page images. Every answer states its basis (stated / inferred / outside knowledge / not in document), confidence, calculation (safe evaluator, never model arithmetic), reasoning steps, follow-ups and clickable citations that highlight the cited region. |
+| **Insights** | Document type, executive summary, key metrics, findings, risks, opportunities, recommendations, outline and page-by-page summaries. **Export as Markdown report.** |
+| **Visual Intelligence** | Raster images and vector charts are detected, cropped and analysed (type, axes, data series, trend, anomalies). Ask questions about a single figure. |
+| **Extract** | Templates for invoices, receipts, résumés, contracts, ID documents and bank statements, plus auto-detect and custom fields. Per-field confidence, arithmetic validation (subtotal + tax = total, line items), **JSON / CSV export**. |
+| **Compare** | Semantic page alignment + line diff, and free-form comparison questions answered as an A/B table. |
+| **Search** *(new)* | Hybrid semantic + keyword search across the whole library, with highlighted matches that open the exact page. |
+| **Privacy Scan** *(new)* | Detects emails, phones, Luhn-validated card numbers, IBANs, SSNs, IPs, dates of birth, IDs — plus names and addresses via the VLM. **Downloads a redacted PDF** with the values removed from the file. |
+| **Command palette** *(new)* | `Ctrl/⌘+K`: jump anywhere, open a document, search or ask. |
+| **Accounts** | Argon2id passwords, TOTP two-factor with recovery codes, device management, CSRF protection, rate limiting, per-user storage quota, password reset by email. |
+| **Settings** | Light/dark theme, accent colour, density, citation style, answer mode, auto-delete, notifications — saved per account. Administrators also get a **Model & GPU** panel with live VRAM. |
 
-## Layout
+## Architecture
+
+```mermaid
+flowchart LR
+  UI[Next.js UI<br/>shadcn/ui + Tailwind] -- /api proxy --> API[FastAPI]
+  API --> AUTH[(SQLite<br/>accounts, prefs, audit)]
+  API --> STORE[(Document store<br/>pages · chunks · vectors)]
+  API --> RAG[Hybrid retrieval<br/>BGE + BM25 → RRF · FAISS]
+  API --> PARSE[PyMuPDF layout parser<br/>tables · figures · OCR]
+  RAG --> ENG
+  PARSE -- scanned pages --> OCR[RapidOCR → VLM]
+  API --> ENG[Qwen3-VL engine<br/>4-bit NF4 · priority queue]
+```
 
 ```
-backend/app/   parser, ocr, embeddings, store, qa, extract, compare, llm, main, auth, auth_routes
-frontend/app/  Next.js UI
-run.py         cross-platform launcher
+backend/app/
+  main.py                 app wiring, middleware, error handling
+  routes_system.py        health, status, prefs, dashboard, admin model controls
+  routes_documents.py     upload, pages, figures, overview, report, privacy
+  routes_ai.py            ask, extract, compare, search
+  engine.py               local Qwen3-VL inference (quantization, scheduling, OOM recovery)
+  llm.py                  model facade: local engine or any OpenAI-compatible server; JSON helpers
+  parser.py · ocr.py      layout-aware parsing, tables, figures, OCR chain
+  embeddings.py · retrieval.py · store.py   embeddings, BM25/FAISS/RRF, document store
+  qa.py · insights.py · extract.py · compare.py · visual.py · privacy.py · report.py
+  auth.py · auth_routes.py · prefs.py · settings.py · deps.py
+backend/tests/            pytest suite
+frontend/src/app/        routes: (auth)/ login signup forgot reset · (app)/ dashboard documents search insights ask visuals extract compare privacy account settings · viewer
+frontend/src/components/ ui (shadcn) · layout · shared · one folder per feature
+docker/entrypoint.sh · Dockerfile · docker-compose.yml · run.py
 ```
 
-Tests (use the project venv; Windows: `.venv\Scripts\python`):
+## GPU memory and performance
 
-```
-.venv/bin/python backend/test_auth.py     # authentication + authorization (isolated, uses a temp folder)
-.venv/bin/python backend/smoke_test.py    # end-to-end pipeline
+Qwen3-VL-8B in bf16 needs ~17 GB. DocMind picks the mode from the free VRAM at load time (`DOCMIND_QUANT=auto`):
+
+| Free VRAM | Mode | Weights |
+|---|---|---|
+| ≥ 22 GB | bf16 | ~17 GB |
+| otherwise (e.g. RTX 4070, 12 GB) | **4-bit NF4**, double quantization, bf16 compute | ~7 GB |
+
+- The vision tower and `lm_head` stay in bf16 — quantizing them hurts OCR and chart reading.
+- Images are downscaled to a **visual-token budget** (`DOCMIND_MAX_IMAGE_TOKENS`, default 1024 ≈ 1 MP) and at most 3 per request; prompts are trimmed to `DOCMIND_MAX_INPUT_TOKENS` keeping the question and output format intact.
+- One generation at a time, with a **priority gate**: interactive questions overtake queued background work (indexing, figure analysis).
+- JSON replies are forced by pre-filling `{`; malformed JSON is retried once.
+- CUDA out-of-memory is caught, the cache cleared and the request retried with smaller images.
+- Lazy load (or `DOCMIND_PRELOAD=1`), optional idle unload (`DOCMIND_IDLE_UNLOAD_S`), live VRAM and tokens/s in **Settings → Model & GPU**.
+- Embeddings (BGE-small) run on the CPU so they never compete for VRAM.
+
+## Quick start
+
+### Docker (GPU)
+
+Requires Docker and the NVIDIA Container Toolkit.
+
+```bash
+docker compose up --build      # http://localhost:3000
 ```
 
-Update project documentation
+The first start downloads the model (~17 GB) into the `docmind-models` volume; accounts and documents live in `docmind-data`. The first account you create becomes the administrator. API docs: `http://localhost:3000/api/docs`.
+
+No GPU? Remove the `deploy` block and set `DOCMIND_LLM_DISABLE=1` (extractive mode) or `DOCMIND_DEVICE=cpu` (very slow).
+
+### Local
+
+Requires Python 3.10+ and Node.js 18.17+.
+
+```bash
+python run.py --download       # optional: fetch the model weights first
+python run.py                  # creates .venv, installs dependencies, starts API + UI
+python run.py --prod           # optimized frontend build
+```
+
+UI: http://localhost:3000 · API docs: http://localhost:8000/api/docs. On Windows install a CUDA build of PyTorch first (`python run.py --torch-index https://download.pytorch.org/whl/cu128`).
+
+Without a GPU or model, everything still works in **extractive mode**: layout parsing, OCR, hybrid search, extractive answers with refusal on weak evidence, regex invoice extraction, privacy scanning, comparison diffs.
+
+## Configuration
+
+| Variable | Purpose |
+|---|---|
+| `DOCMIND_MODEL_ID` | Hugging Face id or local folder (default `Qwen/Qwen3-VL-8B-Instruct`) |
+| `DOCMIND_QUANT` | `auto` · `4bit` · `8bit` · `none` |
+| `DOCMIND_MAX_IMAGE_TOKENS` / `_MAX_IMAGES` / `_MAX_INPUT_TOKENS` | VRAM and latency budget per request |
+| `DOCMIND_PRELOAD`, `DOCMIND_IDLE_UNLOAD_S`, `DOCMIND_DEVICE` | Load at startup · free GPU when idle · `auto`/`cuda`/`cpu` |
+| `DOCMIND_LLM_DISABLE=1` | Never load a model |
+| `DOCMIND_LLM_BASE_URL`, `_MODEL`, `_API_KEY` | Use a remote OpenAI-compatible server instead (vLLM, Ollama, …) |
+| `DOCMIND_EMBED_MODEL` | Sentence-transformers id, or `hashing` (no download) |
+| `DOCMIND_OCR_ENGINE` | `auto` (RapidOCR → VLM on low confidence) · `rapidocr` · `vlm` |
+| `DOCMIND_DATA`, `HF_HOME` | Data folder · model cache |
+| `DOCMIND_STORAGE_QUOTA_MB`, `DOCMIND_MAX_UPLOAD_MB` | Per-user quota (default 20 GB, `0` = unlimited) · upload limit |
+| `DOCMIND_ALLOW_SIGNUP=0` | Close public signup (the first account is always allowed) |
+| `DOCMIND_SMTP_HOST` `_PORT` `_USER` `_PASSWORD` `_FROM` `_STARTTLS` | Enable password-reset emails |
+| `DOCMIND_PUBLIC_URL`, `DOCMIND_COOKIE_SECURE=1` | Address used in reset links · mark cookies `Secure` (**set when serving HTTPS**) |
+| `DOCMIND_TRUST_PROXY=1` | Read client IP from `X-Forwarded-For` (set by `run.py` and Docker) |
+| `DOCMIND_SECRET_KEY` | Fernet key for authenticator secrets (else generated into `DATA/.secret_key`) |
+| `DOCMIND_API_DOCS=0` | Hide `/api/docs` |
+
+**Upgrading from v1:** a stored Ollama endpoint in `settings.json` is removed on startup (the original is kept as `settings.v1.json`), so the local model is used. Other settings, accounts and documents are untouched. Documents indexed with the old hashing embeddings are re-embedded automatically on first use.
+
+## Security notes
+
+- Everything sits behind sign-in; each user only sees their own documents. State-changing requests need a CSRF token; AI endpoints are rate-limited per user; uploads are validated by magic bytes, size and quota.
+- Sessions use `HttpOnly`, `SameSite=Lax` cookies; only token hashes are stored. Restarting the server signs everyone out.
+- Model output is rendered as text (never raw HTML). Privacy-scan values are masked in API responses; only the redacted PDF removes them from a file.
+- Back up `DATA/auth.db` together with `DATA/.secret_key`. Terminate TLS in front of the UI and set `DOCMIND_COOKIE_SECURE=1`.
+
+## Tests
+
+```bash
+pip install -r requirements.txt && pytest            # backend: auth, API, retrieval, privacy, extraction, engine, model-path integration
+cd frontend && npm install && npm run typecheck && npm test
+```
+
+The model-path tests drive every prompt → JSON → post-processing path with a fake model, so they run without GPU weights. `python -m app.engine` (from `backend/`) loads the real model and runs a smoke generation.
+
+## Screenshots
+
+Captured from the running app in extractive mode (no model loaded), so AI panels show their fallbacks.
+
+| | |
+|---|---|
+| ![Dashboard](docs/screenshots/dashboard.png) | ![Dark mode](docs/screenshots/dashboard-dark.png) |
+| ![Search](docs/screenshots/search.png) | ![Privacy scan](docs/screenshots/privacy.png) |
+| ![Extract](docs/screenshots/extract.png) | ![Citation viewer](docs/screenshots/viewer.png) |
+| ![Settings](docs/screenshots/settings.png) | ![Sign in](docs/screenshots/signin.png) |

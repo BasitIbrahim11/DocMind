@@ -1,9 +1,0 @@
-# Used by `python run.py --optional`. The Docker image does not read this file: backend/Dockerfile
-# installs equivalents itself (headless OpenCV for RapidOCR, opt-in CPU PyTorch for embeddings).
-
-# OCR for scanned pages (CPU, pure pip, works on Windows/Linux/macOS)
-rapidocr-onnxruntime
-# Faster vector search (otherwise numpy is used)
-faiss-cpu
-# Neural embeddings (set DOCMIND_EMBED_MODEL, e.g. BAAI/bge-small-en-v1.5)
-sentence-transformers

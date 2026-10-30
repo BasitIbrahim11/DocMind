@@ -86,8 +86,7 @@ def analyze(doc_id: str, source: str, fig: dict, force: bool = False) -> dict:
     if llm.available():
         from . import store
         ctx = store.page_text(doc_id, fig["page"])[:1800]
-        data = llm.parse_json(llm.chat(PROMPT.format(caption=fig["caption"][:200], context=ctx), "Return only JSON.",
-                                       images=[png], json_mode=True, max_tokens=2200))
+        data = llm.chat_json(PROMPT.format(caption=fig["caption"][:200], context=ctx), images=[png], max_tokens=1800)
         if data:
             res.update(data)
             res["method"] = "vlm"

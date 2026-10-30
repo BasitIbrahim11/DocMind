@@ -1,17 +1,21 @@
-"""Embeddings + vector search. Default: dependency-free hashing embeddings. Optional: sentence-transformers, FAISS."""
+"""Text embeddings. Default: BAAI/bge-small-en-v1.5 via sentence-transformers (CPU, ~130 MB).
+Falls back to dependency-free hashing embeddings when the model is unavailable or DOCMIND_EMBED_MODEL=hashing."""
 import hashlib
 import math
 import re
+import threading
 from collections import Counter
 
 import numpy as np
 
 from . import config
 
-DIM = 1024
+DIM = 1024  # hashing embedding size
 STOP = set("a an the of to in on for and or is are was were be by with as at from that this it its which what how "
            "did does do has have had than then into about their there between over under per".split())
+QUERY_PREFIX = "Represent this sentence for searching relevant passages: "  # bge models embed queries with an instruction
 _st = {"model": None, "tried": False}
+_lock = threading.Lock()
 
 
 def tokens(text: str) -> list[str]:
@@ -38,14 +42,15 @@ def _hash_embed(text: str) -> np.ndarray:
 
 
 def _model():
-    if not _st["tried"]:
-        _st["tried"] = True
-        if config.EMBED_MODEL:
-            try:
-                from sentence_transformers import SentenceTransformer
-                _st["model"] = SentenceTransformer(config.EMBED_MODEL)
-            except Exception:
-                pass
+    with _lock:
+        if not _st["tried"]:
+            _st["tried"] = True
+            if config.EMBED_MODEL and config.EMBED_MODEL != "hashing":
+                try:
+                    from sentence_transformers import SentenceTransformer
+                    _st["model"] = SentenceTransformer(config.EMBED_MODEL, device="cpu")  # keep VRAM free for the VLM
+                except Exception as e:
+                    print(f"[embeddings] {config.EMBED_MODEL} unavailable ({type(e).__name__}); using hashing embeddings", flush=True)
     return _st["model"]
 
 
@@ -54,24 +59,20 @@ def signature() -> str:
     return config.EMBED_MODEL if _model() is not None else "hashing"
 
 
-def embed(texts: list[str]) -> np.ndarray:
+def neural() -> bool:
+    return _model() is not None
+
+
+def embed(texts: list[str], query: bool = False) -> np.ndarray:
     m = _model()
     if m is not None:
-        return np.asarray(m.encode(texts, normalize_embeddings=True), dtype=np.float32)
+        if query:
+            texts = [QUERY_PREFIX + t for t in texts]
+        return np.asarray(m.encode(texts, normalize_embeddings=True, batch_size=32, show_progress_bar=False), dtype=np.float32)
     return np.stack([_hash_embed(t) for t in texts]) if texts else np.zeros((0, DIM), np.float32)
 
 
-def search(matrix: np.ndarray, q: np.ndarray, k: int) -> list[tuple[int, float]]:
-    if len(matrix) == 0:
-        return []
-    k = min(k, len(matrix))
-    try:
-        import faiss
-        idx = faiss.IndexFlatIP(matrix.shape[1])
-        idx.add(np.ascontiguousarray(matrix))
-        s, i = idx.search(q.reshape(1, -1).astype(np.float32), k)
-        return [(int(a), float(b)) for a, b in zip(i[0], s[0]) if a >= 0]
-    except ImportError:
-        s = matrix @ q
-        top = np.argsort(-s)[:k]
-        return [(int(i), float(s[i])) for i in top]
+def calibrate(score: float) -> float:
+    """Maps a raw cosine similarity onto roughly 0..1 where ~0.15 means "barely related" for either embedding kind.
+    Neural sentence embeddings give unrelated text ~0.3 cosine, hashing embeddings ~0.0."""
+    return max(0.0, (score - 0.30) / 0.55) if neural() else max(score, 0.0)

@@ -66,9 +66,8 @@ def ask(a_id: str, b_id: str, question: str, history: list[dict] | None = None) 
                   f"\nComparison question: {question}\n\nReply as JSON: {{\"reasoning_steps\": [str], \"answer\": str, "
                   '"comparison": [{"aspect": str, "a": str, "b": str, "verdict": str}], "follow_ups": [str]}')
         imgs = [b for b in (store.page_image(h["doc_id"], h["page"]) for h in (ha[:1] + hb[:1])) if b]
-        data = llm.parse_json(llm.chat(prompt, qa.REASON_SYSTEM.replace("the ENTIRE document(s)", "BOTH documents (A and B)") +
-                                       " Compare the documents explicitly, citing A/B and page numbers.",
-                                       images=imgs, json_mode=True, max_tokens=2500))
+        data = llm.chat_json(prompt, qa.REASON_SYSTEM.replace("the ENTIRE document(s)", "BOTH documents (A and B)") +
+                             " Compare the documents explicitly, citing A/B and page numbers.", imgs, max_tokens=2000)
         if data and data.get("answer"):
             return {"answer": str(data["answer"]), "reasoning": llm.as_list(data.get("reasoning_steps"), 8),
                     "comparison": [r for r in (data.get("comparison") or []) if isinstance(r, dict)] if isinstance(data.get("comparison"), list) else [],
