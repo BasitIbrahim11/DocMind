@@ -4,7 +4,7 @@ from typing import Literal
 from fastapi import APIRouter, Depends, HTTPException
 from pydantic import BaseModel, Field
 
-from . import auth, compare as cmp, extract as ext, prefs, qa, store, timeline as tl, verify as vf
+from . import auth, compare as cmp, evidence, extract as ext, prefs, qa, store, timeline as tl, verify as vf
 from .auth_routes import current_user
 from .deps import ai_user, heavy_user, history, own
 
@@ -130,5 +130,7 @@ def timeline(req: TimelineReq, user: dict = Depends(heavy_user)):
         for d in req.doc_ids:
             tl.build(d)
     res = tl.merged(req.doc_ids)
+    for e in res["events"]:  # where the event's sentence is printed (empty when it can't be pinned down: the page is still linked)
+        e["boxes"] = evidence.locate_line(e["doc_id"], e["page"], e["detail"]) or evidence.locate_line(e["doc_id"], e["page"], e["title"])
     auth.log_event(user["id"], "timeline", "Timeline built", f"{len(res['events'])} event(s)")
     return res

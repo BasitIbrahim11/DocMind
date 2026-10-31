@@ -2,7 +2,10 @@
 import { useEffect, useMemo, useState } from "react";
 import { Braces, Building2, Calendar, Check, Coins, Copy, Database, DollarSign, Download, FileText, Hash, Minus, Percent, Plus, RefreshCw, ShieldCheck, Sparkles, Table2 } from "lucide-react";
 import { toast } from "sonner";
+import { EvidenceButton } from "@/components/evidence/evidence-button";
 import { DocSelect } from "@/components/shared/doc-select";
+import { LengthControl } from "@/components/shared/length-control";
+import { ExtractArt } from "@/components/illustrations/scenes";
 import { Page, SectionCard } from "@/components/shared/page";
 import { IconTile, SectionHead, StatCard } from "@/components/shared/section";
 import { Reasoning, Thread, askDocs, useChat } from "@/components/shared/answer";
@@ -12,6 +15,7 @@ import { Card, CardContent } from "@/components/ui/card";
 import { Input } from "@/components/ui/input";
 import { api, post } from "@/lib/api";
 import { download, fmtSize, labelOf, toCsv } from "@/lib/format";
+import { fromField } from "@/lib/evidence";
 import type { ExtractResult, Template } from "@/lib/types";
 import { cn } from "@/lib/utils";
 import { useWorkspace } from "@/providers/workspace-provider";
@@ -43,15 +47,16 @@ function JsonLine({ text }: { text: string }) {
 }
 
 function DocAsk({ docId, docName }: { docId: string; docName?: string }) {
+  const { prefs, setPrefs } = useWorkspace();
   const [q, setQ] = useState("");
-  const chat = useChat(askDocs(docId ? [docId] : []));
+  const chat = useChat(askDocs(docId ? [docId] : [], prefs.answer_length));
   useEffect(() => { chat.setMsgs([]); setQ(""); }, [docId]); // eslint-disable-line react-hooks/exhaustive-deps
   const on = !!docId;
   const send = (t: string) => { setQ(""); void chat.send(t); };
   const starters = ["What is the total amount?", "Who is the vendor or sender?", "When is payment due?", "Summarize the key points"];
   return (
     <Card><CardContent className="space-y-4">
-      <SectionHead icon={Sparkles} title="Ask about this document" description={on ? `Ask anything about ${docName}` : "Select a document to ask questions about it"} />
+      <SectionHead icon={Sparkles} title="Ask about this document" description={on ? `Ask anything about ${docName}` : "Select a document to ask questions about it"} action={<LengthControl label="Answer length" value={prefs.answer_length} onChange={(v) => void setPrefs({ answer_length: v })} />} />
       {chat.msgs.length === 0 ? (
         <div className="grid gap-2 sm:grid-cols-2">{starters.map((t) => <button key={t} disabled={!on} onClick={() => send(t)} className="rounded-lg border px-4 py-2.5 text-left text-sm font-medium transition-colors hover:border-primary/50 hover:bg-primary-soft disabled:opacity-50">{t}</button>)}</div>
       ) : <div className="max-h-[420px] overflow-y-auto pr-1"><Thread msgs={chat.msgs} busy={chat.busy} onFollow={send} /></div>}
@@ -73,6 +78,7 @@ export function Extract() {
   const [busy, setBusy] = useState(false);
   const [all, setAll] = useState(false);
   const [copied, setCopied] = useState(false);
+  const [openRows, setOpenRows] = useState<Record<string, boolean>>({});
   const doc = ready.find((d) => d.id === target);
   const customOk = mode !== "custom" || custom.trim().length > 0;
 
@@ -108,7 +114,8 @@ export function Extract() {
   };
 
   return (
-    <Page icon={Braces} tint="green" title="Extract" description="Turn invoices, receipts, contracts, résumés and scanned forms into validated JSON — with arithmetic checks, per-field confidence and one-click export.">
+    <Page icon={Braces} tint="green" hue="teal" eyebrow="Extract" art={<ExtractArt className="w-full" />} title="Documents in. Structured data out."
+      description="Turn invoices, receipts, contracts, résumés and scanned forms into validated JSON — with arithmetic checks, per-field confidence, one-click export and an Evidence button to where each value is printed.">
       <SectionCard icon={Sparkles} title="What to extract" description="Choose a document and a schema.">
         <div className="flex max-w-3xl flex-col gap-3">
           <DocSelect docs={ready} value={doc ? target : ""} onChange={setTarget} />
@@ -157,13 +164,25 @@ export function Extract() {
               {res?.valid && res.method === "llm" && <Badge variant="success"><Check className="h-3 w-3" />All validation checks passed</Badge>}
               {rows.length === 0 ? <p className="text-sm text-muted-foreground">No fields could be extracted from this document.</p> : (
                 <ul className="divide-y">{shown.map(([k, v]) => {
-                  const c = res?.field_confidence?.[k], Icon = iconFor(k), text = show(v, k, data.currency);
+                  const c = res?.field_confidence?.[k], Icon = iconFor(k), text = show(v, k, data.currency), ev = res?.evidence?.[k];
+                  const table = Array.isArray(v) && v.length > 0 && v.every((r) => r && typeof r === "object" && !Array.isArray(r)) ? (v as Record<string, unknown>[]) : null;
                   return (
-                    <li key={k} className="flex items-center gap-3 py-2.5 text-sm">
-                      <IconTile icon={Icon} className="h-8 w-8 rounded-lg [&_svg]:h-4 [&_svg]:w-4" />
-                      <span className="w-36 shrink-0 truncate text-muted-foreground">{labelOf(k)}</span>
-                      <b className="min-w-0 flex-1 truncate" title={text}>{text}</b>
-                      {typeof c === "number" && <em className={cn("text-xs font-bold not-italic tabular-nums", tone(c))}>{Math.round(c * 100)}%</em>}
+                    <li key={k} className="py-2.5 text-sm">
+                      <div className="flex items-center gap-3">
+                        <IconTile icon={Icon} className="h-8 w-8 rounded-lg [&_svg]:h-4 [&_svg]:w-4" />
+                        <span className="w-32 shrink-0 truncate text-muted-foreground">{labelOf(k)}</span>
+                        {table ? <button onClick={() => setOpenRows((o) => ({ ...o, [k]: !o[k] }))} aria-expanded={!!openRows[k]} className="min-w-0 flex-1 truncate text-left font-bold text-primary hover:underline">{text} · {openRows[k] ? "hide" : "show"}</button>
+                          : <b className="min-w-0 flex-1 truncate" title={text}>{text}</b>}
+                        {typeof c === "number" && <em className={cn("text-xs font-bold not-italic tabular-nums", tone(c))}>{Math.round(c * 100)}%</em>}
+                        {ev && doc && <EvidenceButton items={[fromField(doc, ev, text)]} />}
+                      </div>
+                      {table && openRows[k] && (
+                        <div className="mt-2 overflow-x-auto rounded-lg border"><table className="w-full text-[13px]">
+                          <thead className="bg-muted/60 text-left text-xs uppercase tracking-wide text-muted-foreground"><tr>{Object.keys(table[0]).map((h) => <th key={h} className="p-2">{labelOf(h)}</th>)}<th className="w-px p-2" /></tr></thead>
+                          <tbody className="divide-y">{table.map((row, i) => { const re = res?.evidence?.[`${k}.${i}`]; return (
+                            <tr key={i}>{Object.keys(table[0]).map((h) => <td key={h} className="p-2">{String(row[h] ?? "")}</td>)}<td className="p-2">{re && doc && <EvidenceButton items={[fromField(doc, re, Object.values(row).join(" "))]} />}</td></tr>); })}</tbody>
+                        </table></div>
+                      )}
                     </li>
                   );
                 })}</ul>

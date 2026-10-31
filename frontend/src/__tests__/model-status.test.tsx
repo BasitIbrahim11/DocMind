@@ -7,7 +7,7 @@ vi.mock("@/providers/workspace-provider", () => ({ useWorkspace: () => ({ status
 vi.mock("@/providers/session-provider", () => ({ useSession: () => ({ user: { role: state.role } }) }));
 vi.mock("next/link", () => ({ default: ({ href, children }: { href: string; children: React.ReactNode }) => <a href={href}>{children}</a> }));
 
-import { backendLabel, modelLabel, ModelBanner, ModelLine } from "@/components/shared/model-status";
+import { backendLabel, modelLabel, ModelBanner, ModelSummary } from "@/components/shared/model-status";
 
 const model = (over: Partial<ModelInfo> = {}): ModelInfo => ({
   available: true, backend: "local", model: "Qwen3-VL-8B-Instruct", state: "ready", detail: "Loaded in GPU memory.", vision: true,
@@ -24,10 +24,21 @@ describe("model status", () => {
     expect([backendLabel("local"), backendLabel("ollama")]).toEqual(["Local", "Ollama"]);
   });
 
-  it("shows the sidebar line with state and download progress", () => {
-    render(<ModelLine m={model({ state: "downloading", progress: 0.27, available: false })} />);
-    expect(screen.getByText(/Local · 4-bit · Downloading 27%/)).toBeInTheDocument();
+  it("summarises the real model state, capabilities and download progress", () => {
+    render(<ModelSummary m={model({ state: "downloading", progress: 0.27, available: false })} />);
+    expect(screen.getByText(/Downloading 27%/)).toBeInTheDocument();
     expect(screen.getByText("Qwen3-VL-8B-Instruct")).toBeInTheDocument();
+    expect(screen.getByText("Local")).toBeInTheDocument();
+    expect(screen.getByText("4-bit NF4")).toBeInTheDocument();
+    expect(screen.getByText("Reads page images and charts")).toBeInTheDocument();
+  });
+
+  it("reports an Ollama model as Ollama-managed and flags a text-only model", () => {
+    render(<ModelSummary m={model({ backend: "ollama", model: "qwen3-vl:8b", quantization: "Q4_K_M", device: null, vision: false, state: "idle", detail: "Installed; Ollama loads it on first use." })} />);
+    expect(screen.getByText("Ollama")).toBeInTheDocument();
+    expect(screen.getByText("Managed by Ollama")).toBeInTheDocument();
+    expect(screen.getByText("Q4_K_M")).toBeInTheDocument();
+    expect(screen.getByText("Text only")).toBeInTheDocument();
   });
 
   it.each([["ready"], ["idle"]] as const)("shows no banner while the model is %s", (s) => {

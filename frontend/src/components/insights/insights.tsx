@@ -3,7 +3,11 @@ import { useCallback, useEffect, useState } from "react";
 import { useRouter } from "next/navigation";
 import { AlertTriangle, ArrowRight, BarChart3, Download, FileText, Image as ImageIcon, Lightbulb, ListChecks, MessageSquareText, RefreshCw, Rocket, ShieldAlert, Sparkles, Table2, Target, Type } from "lucide-react";
 import { toast } from "sonner";
+import { EvidenceButton } from "@/components/evidence/evidence-button";
+import { InsightsArt } from "@/components/illustrations/scenes";
 import { DocSelect } from "@/components/shared/doc-select";
+import { LengthControl } from "@/components/shared/length-control";
+import { RichText } from "@/components/shared/rich-text";
 import { EmptyState, Skeleton, Spinner } from "@/components/shared/empty-state";
 import { Page } from "@/components/shared/page";
 import { IconTile, SectionHead, StatCard } from "@/components/shared/section";
@@ -13,7 +17,8 @@ import { Button } from "@/components/ui/button";
 import { Card, CardContent } from "@/components/ui/card";
 import { api } from "@/lib/api";
 import { download } from "@/lib/format";
-import type { Overview } from "@/lib/types";
+import { pageItem } from "@/lib/evidence";
+import type { Length, Overview, SummaryResult } from "@/lib/types";
 import { cn } from "@/lib/utils";
 import { useWorkspace } from "@/providers/workspace-provider";
 
@@ -42,21 +47,29 @@ function Placeholder() {
 }
 
 export function Insights() {
-  const { ready, prefs, openViewer, askQuestion, sel, status } = useWorkspace();
+  const { ready, prefs, openEvidence, askQuestion, sel, status } = useWorkspace();
   const router = useRouter();
   const [target, setTarget] = useState(() => (sel.length === 1 ? sel[0] : ""));
   const [ov, setOv] = useState<(Overview & { error?: string }) | null>(null);
   const [busy, setBusy] = useState(false);
   const [allMetrics, setAllMetrics] = useState(false);
+  const [len, setLen] = useState<Length>("balanced");
+  const [sums, setSums] = useState<Record<string, SummaryResult | "error">>({}); // executive summaries already written, per document and length
   const doc = ready.find((d) => d.id === target);
   const enriching = !!doc?.enriching; // the AI pass is still running in the background
 
   const load = useCallback((refresh = false) => {
     if (!target) return;
     setBusy(true);
+    if (refresh) setSums({});
     api<Overview>(`/documents/${target}/overview${refresh ? "?refresh=true" : ""}`).then(setOv).catch((e) => setOv({ error: e.message } as Overview & { error: string })).finally(() => setBusy(false));
   }, [target]);
-  useEffect(() => { setOv(null); setAllMetrics(false); if (doc) load(); }, [target, !!doc, prefs.ai_summaries, enriching]); // eslint-disable-line react-hooks/exhaustive-deps
+  useEffect(() => { setOv(null); setAllMetrics(false); setSums({}); if (doc) load(); }, [target, !!doc, prefs.ai_summaries, enriching]); // eslint-disable-line react-hooks/exhaustive-deps
+  const sumKey = `${target}:${len}`;
+  useEffect(() => { // the executive summary at the chosen length (balanced is the overview's own; short and detailed are written on request)
+    if (!ov || ov.error || sums[sumKey]) return;
+    api<SummaryResult>(`/documents/${target}/summary?length=${len}`).then((r) => setSums((s) => ({ ...s, [sumKey]: r }))).catch(() => setSums((s) => ({ ...s, [sumKey]: "error" })));
+  }, [ov, sumKey]); // eslint-disable-line react-hooks/exhaustive-deps
 
   const exportReport = async () => {
     try {
@@ -65,7 +78,7 @@ export function Insights() {
       download(`${doc?.name.replace(/\.[^.]+$/, "") || "document"}-report.md`, await r.text(), "text/markdown");
     } catch (e) { toast.error(e instanceof Error ? e.message : "Export failed"); }
   };
-  const open = (page: number) => openViewer({ doc_id: target, doc_name: doc?.name, page });
+  const open = (page: number) => openEvidence([pageItem(target, doc?.name ?? "", page)]);
 
   const picker = (
     <div className="flex flex-wrap items-center gap-3">
@@ -78,7 +91,7 @@ export function Insights() {
     </div>
   );
 
-  const header = { icon: Sparkles, title: "Insights", description: "AI-generated summary, key metrics, risks, recommendations and a structured outline for one document." } as const;
+  const header = { icon: Sparkles, hue: "violet", eyebrow: "Insights", art: <InsightsArt className="w-full" />, title: "Understand any document in minutes.", description: "An executive summary at the length you need, key metrics, risks, recommendations and a structured outline — every claim linked back to its page." } as const;
   if (!doc) return (
     <Page {...header}>
       <Card><CardContent className="space-y-3"><SectionHead icon={FileText} title="Select document" description="Pick a document from your library to analyse." />{picker}</CardContent></Card>
@@ -88,6 +101,7 @@ export function Insights() {
 
   const metrics = arr(ov?.key_metrics).filter((m) => m && typeof m === "object");
   const ai = ov?.summary_method === "ai";
+  const sm = sums[sumKey];
   return (
     <Page {...header}>
       <Card><CardContent className="py-4">{picker}</CardContent></Card>
@@ -105,8 +119,19 @@ export function Insights() {
             <div className="flex items-start gap-4">
               <IconTile icon={Sparkles} className="h-12 w-12" />
               <div className="min-w-0 flex-1 space-y-3">
-                <div className="flex flex-wrap items-center gap-2"><h2 className="text-lg font-extrabold">Executive summary</h2><Badge variant={ai ? "primary" : "default"}><Sparkles className="h-3 w-3" />{ai ? "AI summary" : "Extractive summary"}</Badge></div>
-                {ov.summary ? <p className="text-[15px] leading-7">{ov.summary}</p> : <p className="text-muted-foreground">No readable text found — this may be a scanned document that needs OCR.</p>}
+                <div className="flex flex-wrap items-center gap-2"><h2 className="text-lg font-extrabold">Executive summary</h2><Badge variant={sm && sm !== "error" && sm.method === "ai" ? "primary" : "default"}><Sparkles className="h-3 w-3" />{sm && sm !== "error" && sm.method === "ai" ? "AI summary" : "Extractive summary"}</Badge>
+                  <div className="ml-auto flex flex-wrap items-center gap-2">{sm && sm !== "error" && <small className="text-xs font-semibold text-muted-foreground">{sm.words} words</small>}
+                    <LengthControl label="Summary length" value={len} onChange={setLen} hints={{ short: "Two or three sentences", balanced: "The standard executive summary", detailed: "A structured summary of 300–450 words with page references" }} /></div></div>
+                {!sm ? <div className="space-y-2" aria-busy><Skeleton /><Skeleton className="w-4/5" /><Skeleton className="w-3/5" /></div>
+                  : sm === "error" ? <p className="text-muted-foreground">The summary couldn&apos;t be generated right now.</p>
+                  : sm.summary ? <div className="text-[15px] leading-7"><RichText text={sm.summary} /></div> : <p className="text-muted-foreground">No readable text found — this may be a scanned document that needs OCR.</p>}
+                {sm && sm !== "error" && sm.evidence.length > 0 && (
+                  <div className="flex flex-wrap items-center gap-2 border-t pt-3" aria-label="Summary sources">
+                    <small className="text-xs font-bold uppercase tracking-wide text-muted-foreground">Sources</small>
+                    {sm.evidence.map((e, i) => { const items = sm.evidence.map((x) => ({ doc_id: target, doc_name: doc?.name ?? "", page: x.page, boxes: x.boxes, quote: x.label ? `${x.label} — ${x.sentence}` : x.sentence })); return (
+                      <span key={i} className="inline-flex items-center gap-1.5 rounded-full border bg-background py-0.5 pl-3 pr-0.5 text-xs font-semibold text-muted-foreground" title={e.sentence}>{e.label ? `${e.label} · ` : ""}p.{e.page}<EvidenceButton items={items} start={i} /></span>); })}
+                  </div>
+                )}
                 {arr(ov.topics).length > 0 && ai && <div className="flex flex-wrap gap-1.5">{arr(ov.topics).map((t, i) => <Badge key={i} variant="info">{t}</Badge>)}</div>}
               </div>
             </div>
@@ -125,10 +150,11 @@ export function Insights() {
                 {metrics.slice(0, allMetrics ? 12 : 3).map((m, i) => {
                   const Icon = METRIC_ICONS[i % 3];
                   return (
-                    <button key={i} onClick={() => open(m.page || 1)} className="flex items-center gap-3.5 rounded-xl border bg-card p-4 text-left transition-all hover:-translate-y-0.5 hover:border-primary/50 hover:shadow-card">
+                    <div key={i} className="flex items-center gap-3.5 rounded-xl border bg-card p-4 transition-all hover:-translate-y-0.5 hover:border-primary/50 hover:shadow-card">
                       <i className={cn("grid h-11 w-11 shrink-0 place-items-center rounded-xl", METRIC_TINT[i % 3])}><Icon className="h-5 w-5" /></i>
-                      <div className="min-w-0 flex-1"><span className="block truncate text-xs text-muted-foreground">{m.name}</span><b className="block truncate text-xl font-extrabold tabular-nums">{m.value}</b></div><em className="text-xs not-italic text-muted-foreground">p. {m.page}</em>
-                    </button>
+                      <div className="min-w-0 flex-1"><span className="block truncate text-xs text-muted-foreground">{m.name}</span><b className="block truncate text-xl font-extrabold tabular-nums">{m.value}</b><em className="text-xs not-italic text-muted-foreground">p. {m.page}</em></div>
+                      <EvidenceButton items={[{ doc_id: target, doc_name: doc?.name ?? "", page: m.page || 1, boxes: m.boxes ?? [], quote: `${m.name}: ${m.value}` }]} label={m.boxes?.length ? "Evidence" : "View page"} />
+                    </div>
                   );
                 })}
               </div>

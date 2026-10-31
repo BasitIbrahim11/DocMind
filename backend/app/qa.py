@@ -71,13 +71,15 @@ def _extractive(question: str, hits: list[dict], n: int = 3) -> str:
 # How long and deep an answer is: the rule is given to the model, the token budget bounds it, and the extractive fallback quotes
 # that many sentences. "detailed" also asks for the reasoning steps.
 LENGTHS = {
-    "short": {"rule": "Answer in at most two sentences (under 45 words): only the essential fact or conclusion, no preamble, no lists.",
-              "tokens": 350, "sentences": 1, "steps": False},
-    "balanced": {"rule": "Answer in one concise paragraph or up to four bullet points (about 60-130 words) with the key figures and dates.",
-                 "tokens": 900, "sentences": 3, "steps": False},
-    "detailed": {"rule": "Give a thorough, well-structured answer of about 250-450 words: short headed sections or bullets covering every relevant "
-                         "figure, date and name, the reasoning that connects them, caveats and implications.",
-                 "tokens": 2400, "sentences": 6, "steps": True},
+    "short": {"rule": "The `answer` must be at most two sentences (under 45 words): only the essential fact or conclusion, no preamble, no lists.",
+              "tokens": 350, "sentences": 1, "steps": False, "min": 0, "max": 60},
+    "balanced": {"rule": "The `answer` must be one concise paragraph or up to four bullet points of about 60-130 words: say what the figure refers to "
+                         "and add the key comparison, date or context (a bare number is not enough).",
+                 "tokens": 900, "sentences": 3, "steps": False, "min": 45, "max": 170},
+    "detailed": {"rule": "The `answer` must be a thorough, well-structured answer of 250-450 words, even when the question looks simple: short headed "
+                         "sections or bullets covering the relevant context, every figure, date and name, how they compare or change, the reasoning "
+                         "that connects them, caveats and implications.",
+                 "tokens": 2400, "sentences": 6, "steps": True, "min": 200, "max": None},
 }
 EVIDENCE_RULE = ('"evidence": up to 3 EXACT quotes copied word for word from the document text (max 30 words each) that support the answer, '
                  'as {"doc": document name, "page": int, "quote": str}. Never paraphrase a quote; use [] if nothing can be quoted.')
@@ -85,6 +87,31 @@ EVIDENCE_RULE = ('"evidence": up to 3 EXACT quotes copied word for word from the
 SYSTEM = ("You are DocMind, a document analyst. Answer ONLY from the provided evidence (text excerpts and page images). "
           "If the evidence is insufficient, set answerable=false. For arithmetic, give a plain numeric `expression` "
           "using numbers from the evidence (e.g. (120-100)/100); do not compute it yourself.")
+
+
+def _words(text: str) -> int:
+    return len(re.findall(r"\w+", text))
+
+
+def _gap(n: int, L: dict) -> int:
+    """How far an answer of n words is from the length asked for (0 when it fits)."""
+    return max(L["min"] - n, 0) if n < L["min"] else max(n - L["max"], 0) if L["max"] and n > L["max"] else 0
+
+
+def _fit_length(data: dict, length: str, ask) -> dict:
+    """A model often answers a simple question in one line whatever length was asked for. When the answer is outside the range, the
+    model is told how many words it wrote and asked once to rewrite it; the closer reply wins. `ask(extra)` repeats the call."""
+    L = LENGTHS[length]
+    n = _words(str(data.get("answer", "")))
+    if not _gap(n, L):
+        return data
+    target = f"{L['min']}-{L['max']}" if L["min"] and L["max"] else f"at least {L['min']}" if L["min"] else f"at most {L['max']}"
+    fix = ("Expand it with the supporting figures, dates and names, how they compare or change, the reasoning and the implications, all taken "
+           "from the document" if n < L["min"] else "Condense it to the essentials")
+    again = ask(f"\n\nYour previous reply's `answer` had {n} words, but a {length} answer needs {target} words. {fix}. Reply with the whole JSON again.")
+    if again and again.get("answer") and _gap(_words(str(again["answer"])), L) < _gap(n, L):
+        return again
+    return data
 
 
 def _refusal(hits: list[dict], mode: str) -> dict:
@@ -110,7 +137,10 @@ def _ask_extractive(question: str, doc_ids: list[str], k: int = 6, length: str =
         prompt = (f"Evidence excerpts:\n{ctx}\n\nQuestion: {question}\n\n"
                   'Reply as JSON: {"answerable": bool, "answer": str, "expression": str|null, "pages": [int, ...], '
                   f'"visual_evidence": str|null, {EVIDENCE_RULE}}}')
-        data = llm.chat_json(prompt, SYSTEM + " " + L["rule"], imgs, max_tokens=L["tokens"])
+        call = lambda extra="": llm.chat_json(prompt + extra, SYSTEM + " " + L["rule"], imgs, max_tokens=L["tokens"])
+        data = call()
+        if data and data.get("answerable") is not False and data.get("answer"):
+            data = _fit_length(data, length, call)
         if data:
             if data.get("answerable") is False:
                 return _refusal(hits, "vlm")
@@ -200,9 +230,11 @@ def _reason(question: str, doc_ids: list[str], hits: list[dict], history: list[d
               (', "follow_ups": [str, str, str]' if followups else '') + '}')
     prompt = ("\n\n".join(parts)[:20000] + (f"\n\nConversation so far:\n{hist}" if hist else "") +
               f"\n\nQuestion: {question}\n\nReply as JSON: {schema}")
-    data = llm.chat_json(prompt, REASON_SYSTEM + " " + L["rule"], imgs, max_tokens=L["tokens"] + (500 if steps else 0))
+    call = lambda extra="": llm.chat_json(prompt + extra, REASON_SYSTEM + " " + L["rule"], imgs, max_tokens=L["tokens"] + (500 if steps else 0))
+    data = call()
     if not data or not data.get("answer"):
         return None
+    data = _fit_length(data, length, call)
     answer = str(data["answer"]).strip()
     calc = None
     if data.get("expression"):

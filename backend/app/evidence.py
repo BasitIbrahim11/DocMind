@@ -16,7 +16,7 @@ from datetime import date
 
 import pymupdf as fitz
 
-from . import config, embeddings, ocr, store
+from . import embeddings, ocr, store
 
 MIN_QUOTE_RECALL = 0.8  # share of a quote's words that must be found in one run of words
 MIN_SENTENCE_RECALL = 0.7  # for matching an answer sentence to the passage it was written from (stopwords ignored)
@@ -276,6 +276,30 @@ def attribute(text: str, pages: list[tuple[str, int]], min_recall: float = MIN_S
     return out
 
 
+_FIGURE = re.compile(r"[$€£₹]?\d[\d,]*(?:\.\d+)?(?:\s?(?:million|billion|trillion|thousand|%|percent)\b|%)?", re.I)
+
+
+def figures(text: str, pages: list[tuple[str, int]], limit: int = 6) -> list[dict]:
+    """Numbers quoted in generated text ("$120 million", "14 sites", "23.7%") found printed in the document, with their boxes. A summary
+    may paraphrase every sentence yet still state figures that can be checked; a figure that isn't printed anywhere gets no evidence."""
+    pages, out, seen = list(dict.fromkeys(pages)), [], set()
+    for s in re.split(r"(?<=[.!?])\s+|\n+", text):
+        for m in _FIGURE.finditer(s):
+            phrase = m.group(0).strip().rstrip(",.")
+            digits = re.sub(r"[^\d.]", "", phrase)
+            if not digits or phrase in seen or (re.fullmatch(r"(19|20)\d\d", digits) and phrase == digits) or (len(digits) < 2 and not re.search(r"[a-z%]", phrase, re.I)):
+                continue  # years and single digits say too little
+            seen.add(phrase)
+            for doc_id, page in pages:
+                hit = locate(doc_id, page, phrase)
+                if hit:
+                    out.append({**hit, "doc_id": doc_id, "sentence": s.strip(), "phrase": phrase})
+                    break
+            if len(out) >= limit:
+                return out
+    return out
+
+
 def merge(matches: list[dict]) -> dict[tuple[str, int], list[list[float]]]:
     """Matches grouped by (document, page) with their boxes de-duplicated."""
     out: dict = {}
@@ -291,7 +315,7 @@ def build_sources(hits: list[dict], answer: str, quotes: list, cited: list | Non
     """The citations of an answer, each with the boxes that show the supporting text.
 
     hits    retrieved chunks (the passages the model was given)
-    quotes  what the model said it relied on: [{"doc": name?, "page": n, "quote": text}, ...]; only those found on the page count
+    quotes  what the model said it relied on: [{"doc": name or "A"/"B", "page": n, "quote": text}, ...]; only those found on the page count
     cited   page numbers the model named
     side    {doc_id: "A"|"B"} for comparisons
     A page whose supporting text can't be found keeps its citation but has no boxes, so the viewer shows the page without a highlight.
@@ -310,30 +334,42 @@ def build_sources(hits: list[dict], answer: str, quotes: list, cited: list | Non
         label = str(q.get("doc", "")).strip().lower()
         doc = by_name.get(label) or next((d for d, s in (side or {}).items() if s.lower() == label), None)  # a comparison names "A" / "B"
         cand = [p for p in pages if (doc is None or p[0] == doc) and (page is None or p[1] == page)]
+        if not cand and doc in names and page:
+            cand = [(doc, page)]  # a page the model read that retrieval didn't rank
         for d, p in cand:
             m = locate(d, p, str(q["quote"]))
             if m:
-                found.append({**m, "doc_id": d})
+                found.append({**m, "doc_id": d, "sentence": str(q["quote"]).strip()})
                 basis[(d, p)] = "quote"
                 break
     if not found:  # the model quoted nothing usable: find the passages its sentences were written from
         found = attribute(answer, pages)
         basis = {(m["doc_id"], m["page"]): "match" for m in found}
     boxes = merge(found)
+    said = {}  # the words that were highlighted on each page, as written by the model or taken from the answer
+    for m in found:
+        said.setdefault((m["doc_id"], m["page"]), m["sentence"])
     cited_pages = {int(p) for p in (cited or []) if str(p).isdigit()}
+
+    def entry(h: dict, bx: list, how: str | None) -> dict:
+        return {"doc_id": h["doc_id"], "doc_name": h["doc_name"], "page": h["page"], "kind": h["kind"], "snippet": h["text"][:300],
+                "score": round(h.get("relevance", h.get("score", 0)), 3), "boxes": bx, "locate": how,
+                "quote": said.get((h["doc_id"], h["page"])),
+                **({"side": side[h["doc_id"]]} if side and h["doc_id"] in side else {})}
+
     out, seen = [], set()
     for h in hits:
         key = (h["doc_id"], h["page"])
-        if key in seen:
-            continue
-        if cited_pages and key[1] not in cited_pages and key not in boxes:
+        if key in seen or (cited_pages and key[1] not in cited_pages and key not in boxes):
             continue
         seen.add(key)
         bx, how = boxes.get(key, []), basis.get(key)
         if not bx and h["kind"] in ("table", "figure") and h.get("bbox") and (not cited_pages or key[1] in cited_pages):
             bx, how = [[round(v, 1) for v in h["bbox"]]], "layout"  # the table / chart the model was shown
-        out.append({"doc_id": h["doc_id"], "doc_name": h["doc_name"], "page": h["page"], "kind": h["kind"], "snippet": h["text"][:300],
-                    "score": round(h.get("relevance", h.get("score", 0)), 3), "boxes": bx, "locate": how,
-                    **({"side": side[h["doc_id"]]} if side and h["doc_id"] in side else {})})
-    return out or [{"doc_id": h["doc_id"], "doc_name": h["doc_name"], "page": h["page"], "kind": h["kind"], "snippet": h["text"][:300],
-                    "score": round(h.get("relevance", h.get("score", 0)), 3), "boxes": [], "locate": None} for h in hits[:1]]
+        out.append(entry(h, bx, how))
+    for m in found:  # a verified quote on a page retrieval didn't rank
+        key = (m["doc_id"], m["page"])
+        if key not in seen:
+            seen.add(key)
+            out.append(entry({"doc_id": m["doc_id"], "doc_name": names.get(m["doc_id"], ""), "page": m["page"], "kind": "text", "text": m["text"]}, boxes[key], basis[key]))
+    return out or [entry(h, [], None) for h in hits[:1]]

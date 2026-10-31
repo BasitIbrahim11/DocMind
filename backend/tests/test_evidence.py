@@ -2,7 +2,6 @@
 from pathlib import Path
 
 import pymupdf
-import pytest
 
 from app import config, evidence, store
 
@@ -74,7 +73,7 @@ def test_scanned_pages_use_the_detected_ocr_lines(client):
 def test_sources_keep_the_citation_but_never_fake_a_highlight(doc):
     hit = {"doc_id": doc["id"], "doc_name": "report.pdf", "page": 1, "kind": "text", "text": "Revenue was $120 million", "relevance": 0.9, "score": 0.9, "bbox": None}
     good = evidence.build_sources([hit], "x", [{"page": 1, "quote": "Revenue was $120 million in 2022"}])
-    assert good[0]["boxes"] and good[0]["locate"] == "quote"
+    assert good[0]["boxes"] and good[0]["locate"] == "quote" and good[0]["quote"] == "Revenue was $120 million in 2022"
     bad = evidence.build_sources([hit], "Nothing matches here at all", [{"page": 1, "quote": "invented words that are not printed anywhere"}])
     assert bad[0]["boxes"] == [] and bad[0]["locate"] is None and bad[0]["page"] == 1
     fallback = evidence.build_sources([hit], "Revenue was $120 million in 2022 and $150 million in 2023.", [])

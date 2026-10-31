@@ -1,6 +1,8 @@
 "use client";
 import { useMemo, useState } from "react";
-import { CalendarClock, Eye, RefreshCw } from "lucide-react";
+import { CalendarClock, RefreshCw } from "lucide-react";
+import { EvidenceButton } from "@/components/evidence/evidence-button";
+import { TimelineArt } from "@/components/illustrations/scenes";
 import { EmptyState, Spinner } from "@/components/shared/empty-state";
 import { MultiDocSelect } from "@/components/shared/doc-select";
 import { Page } from "@/components/shared/page";
@@ -20,7 +22,7 @@ const fmtDate = (e: TimelineEvent) => {
 };
 
 export function Timeline() {
-  const { ready, selReady, setSel, openViewer } = useWorkspace();
+  const { ready, selReady, setSel } = useWorkspace();
   const [res, setRes] = useState<TimelineResult | null>(null);
   const [busy, setBusy] = useState(false);
   const [err, setErr] = useState("");
@@ -39,7 +41,7 @@ export function Timeline() {
   }, [res, cat]);
 
   return (
-    <Page icon={CalendarClock} tint="blue" title="Timeline" width="max-w-4xl"
+    <Page icon={CalendarClock} tint="blue" hue="lavender" eyebrow="Timeline" art={<TimelineArt className="w-full" />} title="Every date, in order." width="max-w-5xl"
       description="Dated events from one or more documents — founding dates, deadlines, meetings, contract terms — in one chronological view. Each event links to its page.">
       <Card><CardContent className="space-y-3">
         <MultiDocSelect docs={ready} value={selReady} onChange={(v) => { setSel(v); setRes(null); }} placeholder={ready.length ? "Select one or more documents…" : "No documents ready yet"} />
@@ -70,7 +72,7 @@ export function Timeline() {
                       <i className="absolute -left-[33px] top-4 h-3 w-3 rounded-full bg-primary ring-4 ring-background" />
                       <Card><CardContent className="space-y-2 !py-4">
                         <div className="flex flex-wrap items-center gap-2"><b className="text-[13px] text-primary">{fmtDate(e)}</b><Badge variant={CATEGORY[e.category] ?? "default"} className="capitalize">{e.category}</Badge>
-                          <button onClick={() => openViewer({ doc_id: e.doc_id, doc_name: e.doc_name, page: e.page })} className="ml-auto inline-flex items-center gap-1.5 rounded-full border px-2.5 py-1 text-xs font-semibold text-muted-foreground hover:border-primary hover:text-primary"><Eye className="h-3 w-3" /><span className="max-w-[180px] truncate">{e.doc_name}</span> · p.{e.page}</button></div>
+                          <span className="ml-auto inline-flex items-center gap-1.5 rounded-full border bg-background py-0.5 pl-3 pr-0.5 text-xs font-semibold text-muted-foreground"><span className="max-w-[180px] truncate">{e.doc_name}</span> · p.{e.page}<EvidenceButton items={[{ doc_id: e.doc_id, doc_name: e.doc_name, page: e.page, boxes: e.boxes ?? [], quote: e.detail }]} /></span></div>
                         <h4 className="text-[15px] font-bold leading-snug">{e.title}</h4>
                         {e.detail && e.detail !== e.title && <p className="text-sm text-muted-foreground">{e.detail}</p>}
                       </CardContent></Card>

@@ -2,10 +2,12 @@
 import { useEffect, useRef, useState } from "react";
 import { useRouter } from "next/navigation";
 import { BarChart3, FileText, MessageSquareText, RefreshCw } from "lucide-react";
-import { Answer, askDocs, AskBar, Thread, UserBubble, useChat } from "@/components/shared/answer";
+import { askDocs, AskBar, Thread, useChat } from "@/components/shared/answer";
+import { HeroCard } from "@/components/shared/hero";
 import { PageHeader } from "@/components/shared/page";
+import { AskArt } from "@/components/illustrations/scenes";
 import { Button } from "@/components/ui/button";
-import { Art, FeatureCards, SelectCard } from "./ai-shell";
+import { FeatureCards, SelectCard } from "./ai-shell";
 import type { Msg } from "@/lib/types";
 import { useSession } from "@/providers/session-provider";
 import { useWorkspace } from "@/providers/workspace-provider";
@@ -21,14 +23,15 @@ const PROMPTS: Record<string, string> = {
   "Analyze tables & charts": "Which tables and charts best support the main conclusions, and what do they show?",
 };
 
+/** Ask & Reason: one full-width column — hero, document picker, conversation, and the question bar pinned below. */
 export function Ask() {
   const { user } = useSession();
-  const { ready, selReady: sel, setSel, prefs, openViewer } = useWorkspace();
+  const { ready, selReady: sel, setSel, prefs } = useWorkspace();
   const router = useRouter();
   const CHAT = `docmind.chat.${user!.id}`;
   const [q, setQ] = useState("");
   const [hint, setHint] = useState("");
-  const chat = useChat(askDocs(sel), []);
+  const chat = useChat(askDocs(sel, prefs.answer_length), []);
   const { msgs, setMsgs, busy } = chat;
   const loaded = useRef(false);
 
@@ -40,12 +43,12 @@ export function Ask() {
     try { if (!loaded.current) { loaded.current = true; return; } if (prefs.save_chat && msgs.length) localStorage.setItem(CHAT, JSON.stringify(msgs.slice(-60))); else localStorage.removeItem(CHAT); } catch { /* storage unavailable */ }
   }, [msgs, prefs.save_chat, CHAT]);
 
+  // An answer never opens the viewer by itself: the Evidence button on each citation does.
   const send = async (text: string) => {
     if (!text.trim() || busy) return;
     if (!sel.length) return setHint("Select at least one document first.");
     setHint(""); setQ("");
-    const r = await chat.send(text);
-    if (r?.sources?.[0] && r.grounded !== false) openViewer({ doc_id: r.sources[0].doc_id, doc_name: r.sources[0].doc_name, page: r.sources[0].page, bbox: r.sources[0].bbox });
+    await chat.send(text);
   };
   useEffect(() => { // a question sent from the command menu or from Insights
     const pre = sessionStorage.getItem("docmind.q");
@@ -59,34 +62,26 @@ export function Ask() {
   return (
     <div className="flex h-full flex-col">
       <div className="flex-1 overflow-y-auto px-4 py-6 md:px-8">
-        {!started ? (
-          <div className="mx-auto max-w-4xl space-y-5">
-            <PageHeader icon={MessageSquareText} title="Ask & Reason" description="Answers, insights and explanations grounded in your documents — with page-level citations." />
-            <section className="surface flex items-center justify-between gap-6 card-pad">
-              <div className="space-y-3">
-                <h2 className="text-[30px] font-extrabold leading-[1.1] tracking-tight md:text-[36px]">Turn your documents<br />into <span className="text-primary">answers.</span></h2>
-                <p className="max-w-lg text-[15px] text-muted-foreground">Select one or more documents and get summaries, insights, or detailed explanations — grounded in the text, tables and charts.</p>
-              </div>
-              <Art src="/ask-art.png" className="hidden h-44 shrink-0 lg:block" />
-            </section>
-            <SelectCard docs={ready} value={sel} onChange={change} hint={hint} count subtitle="Choose one or more documents from your library" />
-            {ready.length === 0 && <p className="text-center text-sm text-muted-foreground">No documents are ready yet. <button className="font-semibold text-primary hover:underline" onClick={() => router.push("/documents")}>Upload one</button> to get started.</p>}
-            <FeatureCards items={FEATURES} onPick={(t) => (sel.length ? void send(PROMPTS[t]) : setHint("Select at least one document first."))} />
-          </div>
-        ) : (
-          <div className="mx-auto max-w-4xl space-y-5">
-            <PageHeader icon={MessageSquareText} title="Ask & Reason" description="Answers, insights and explanations grounded in your documents." />
-            <div className="flex flex-wrap items-start gap-3">
-              <SelectCard docs={ready} value={sel} onChange={change} hint={hint} count className="min-w-[280px] flex-1 !p-4" />
-              <Button variant="secondary" onClick={() => { setMsgs([]); setHint(""); }}><RefreshCw />New conversation</Button>
-            </div>
-            <Thread msgs={msgs} busy={busy} onFollow={(f) => void send(f)} />
-          </div>
-        )}
+        <div className="w-full space-y-5">
+          {!started ? (
+            <>
+              <HeroCard icon={MessageSquareText} hue="violet" eyebrow="Ask & Reason" art={<AskArt className="w-full" />}
+                title={<>Turn your documents<br />into <span className="text-primary">answers.</span></>}
+                description="Select one or more documents and get summaries, insights or detailed explanations — grounded in the text, tables and charts, with an Evidence button on every citation." />
+              <SelectCard docs={ready} value={sel} onChange={change} hint={hint} count subtitle="Choose one or more documents from your library" />
+              {ready.length === 0 && <p className="text-center text-sm text-muted-foreground">No documents are ready yet. <button className="font-semibold text-primary hover:underline" onClick={() => router.push("/documents")}>Upload one</button> to get started.</p>}
+              <FeatureCards items={FEATURES} onPick={(t) => (sel.length ? void send(PROMPTS[t]) : setHint("Select at least one document first."))} />
+            </>
+          ) : (
+            <>
+              <PageHeader icon={MessageSquareText} title="Ask & Reason" description="Answers, insights and explanations grounded in your documents." actions={<Button variant="secondary" onClick={() => { setMsgs([]); setHint(""); }}><RefreshCw />New conversation</Button>} />
+              <SelectCard docs={ready} value={sel} onChange={change} hint={hint} count className="!p-4" />
+              <Thread msgs={msgs} busy={busy} onFollow={(f) => void send(f)} />
+            </>
+          )}
+        </div>
       </div>
       <AskBar value={q} onChange={(v) => { setQ(v); if (hint) setHint(""); }} onSend={() => void send(q)} busy={busy} placeholder="Ask a question about your selected document(s)…" />
     </div>
   );
 }
-
-export { Answer, UserBubble };

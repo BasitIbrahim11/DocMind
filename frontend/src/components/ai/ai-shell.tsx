@@ -35,6 +35,3 @@ export function FeatureCards({ items, onPick }: { items: Feature[]; onPick?: (ti
     </div>
   );
 }
-
-// eslint-disable-next-line @next/next/no-img-element
-export const Art = ({ src, className }: { src: string; className?: string }) => <img className={cn("pointer-events-none select-none", className)} src={src} alt="" aria-hidden draggable={false} />;

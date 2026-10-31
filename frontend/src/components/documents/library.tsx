@@ -173,7 +173,7 @@ export function DocumentLibrary({ full = false }: { full?: boolean }) {
               <label className="absolute right-3 top-3"><Checkbox aria-label={`Use ${d.name}`} checked={sel.includes(d.id)} disabled={d.status !== "ready"} onCheckedChange={() => toggle(d.id)} /></label>
               <Thumb d={d} />
               <b className="truncate pr-6 text-sm" title={d.name}>{d.name}</b>
-              <small className="text-xs text-muted-foreground">{d.num_pages ? `${d.num_pages} pages · ` : ""}{fmtSize(d.size)}{d.size ? " · " : ""}{note(d)}</small>
+              <small className="text-xs text-muted-foreground">{d.num_pages ? `${d.num_pages} page${d.num_pages === 1 ? "" : "s"} · ` : ""}{fmtSize(d.size)}{d.size ? " · " : ""}{note(d)}</small>
               <div className="mt-auto flex items-center justify-between pt-1"><StatusCell d={d} /><DocActions d={d} /></div>
             </div>
           ))}

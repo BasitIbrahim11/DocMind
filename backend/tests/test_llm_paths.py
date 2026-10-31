@@ -234,3 +234,48 @@ def test_figure_analysis_depth_selects_the_prompt_and_is_recorded(client, fake_m
     assert got["short"][1] < got["balanced"][1] < got["detailed"][1]
     assert "max 2 sentences" in got["short"][2] and "3-4 sentences" in got["balanced"][2] and "Reason step by step" in got["detailed"][2]
     assert client.post(f"/api/documents/{doc_id}/visuals/1/0/analyze", json={"depth": "deep"}).status_code == 422
+
+
+def test_an_answer_outside_the_asked_length_is_rewritten_once(client, doc, monkeypatch):
+    """A model that answers every question in one line is told how many words it wrote and asked to rewrite it."""
+    seen = []
+    long = " ".join(["Revenue grew from $120 million in 2022 to $150 million in 2023, driven by new solar sites."] * 4)
+
+    def chat(prompt, system="", images=None, json_mode=False, max_tokens=1024):
+        if "Question: How much" not in prompt:
+            return "{}"  # the overview the reasoning prompt is built from
+        seen.append(prompt)
+        again = "previous reply" in prompt
+        return json.dumps({"answer": long if again else "Revenue was $150 million.", "basis": "stated", "expression": None, "pages": [1],
+                           "evidence": [], "reasoning_steps": ["a"]})
+    monkeypatch.setattr(llm, "available", lambda: True)
+    monkeypatch.setattr(llm, "vision", lambda: True)
+    monkeypatch.setattr(llm, "chat", chat)
+    detailed = client.post("/api/ask", json={"question": "How much was revenue?", "doc_ids": [doc["id"]], "length": "detailed"}).json()
+    assert len(seen) == 2 and "needs at least 200 words" in seen[1] and len(detailed["answer"].split()) > 60  # the rewrite replaced the one-liner
+    seen.clear()
+    short = client.post("/api/ask", json={"question": "How much was revenue?", "doc_ids": [doc["id"]], "length": "short"}).json()
+    assert len(seen) == 1 and short["answer"] == "Revenue was $150 million."  # already short: no second call
+
+
+def test_a_rewrite_that_is_no_closer_is_discarded(client, doc, monkeypatch):
+    seen = []
+
+    def chat(prompt, system="", images=None, json_mode=False, max_tokens=1024):
+        if "Question: How much" not in prompt:
+            return "{}"
+        seen.append(prompt)
+        return json.dumps({"answer": "Revenue was $150 million." if "previous reply" not in prompt else "Still short.", "basis": "stated", "pages": [1], "evidence": []})
+    monkeypatch.setattr(llm, "available", lambda: True)
+    monkeypatch.setattr(llm, "vision", lambda: True)
+    monkeypatch.setattr(llm, "chat", chat)
+    r = client.post("/api/ask", json={"question": "How much was revenue?", "doc_ids": [doc["id"]], "length": "detailed"}).json()
+    assert len(seen) == 2 and r["answer"] == "Revenue was $150 million."  # the closer (original) wins
+
+
+def test_summary_evidence_includes_figures_that_are_really_printed(client, doc, monkeypatch):
+    monkeypatch.setattr(llm, "available", lambda: True)
+    monkeypatch.setattr(llm, "chat", lambda *a, **k: "Acme grew sharply. Revenue reached $150 million in 2023 and was $999 million on Mars.")
+    s = client.get(f"/api/documents/{doc['id']}/summary?length=short").json()
+    figs = [e for e in s["evidence"] if e["kind"] == "figure"]
+    assert [e["label"] for e in figs] == ["$150 million"] and figs[0]["page"] == 1 and figs[0]["boxes"]  # the invented $999 million has none

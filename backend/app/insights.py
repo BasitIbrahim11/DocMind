@@ -223,9 +223,13 @@ def summary(doc_id: str, length: str = "balanced", ai: bool = True, refresh: boo
         if res is None:
             res = {"summary": _extractive_summary(texts, 2 if length == "short" else 8), "method": "extractive"}
     pages = [(doc_id, p) for p in range(1, len(texts) + 1)]
-    ev = evidence.attribute(res["summary"], pages, limit=10) if res["summary"] else []
-    return {"length": length, **res, "words": len(res["summary"].split()),
-            "evidence": [{"page": m["page"], "boxes": m["boxes"], "sentence": m["sentence"]} for m in ev]}
+    ev = []
+    for kind, found in (("passage", evidence.attribute(res["summary"], pages, limit=8) if res["summary"] else []),
+                        ("figure", evidence.figures(res["summary"], pages) if res["summary"] else [])):
+        for m in found:
+            if not any(e["page"] == m["page"] and e["boxes"] == m["boxes"] for e in ev):
+                ev.append({"kind": kind, "page": m["page"], "boxes": m["boxes"], "sentence": m["sentence"], "label": m.get("phrase")})
+    return {"length": length, **res, "words": len(res["summary"].split()), "evidence": sorted(ev, key=lambda e: e["page"])}
 
 
 def with_evidence(doc_id: str, ov: dict) -> dict:

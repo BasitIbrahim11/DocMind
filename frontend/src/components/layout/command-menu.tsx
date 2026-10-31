@@ -3,6 +3,7 @@ import { useEffect, useState } from "react";
 import { useRouter } from "next/navigation";
 import { FileText, MessageSquareText, Search } from "lucide-react";
 import { CommandDialog, CommandEmpty, CommandGroup, CommandInput, CommandItem, CommandList } from "@/components/ui/command";
+import { pageItem } from "@/lib/evidence";
 import { useWorkspace } from "@/providers/workspace-provider";
 import { NAV, UTILITY } from "./nav";
 
@@ -19,7 +20,7 @@ export function useCommandMenu() {
 /** Ctrl/⌘+K: jump to a page, open a document, search the library or ask a question. */
 export function CommandMenu({ open, onOpenChange }: { open: boolean; onOpenChange: (o: boolean) => void }) {
   const router = useRouter();
-  const { ready, openViewer, askQuestion, prefs } = useWorkspace();
+  const { ready, openEvidence, askQuestion, prefs } = useWorkspace();
   const [q, setQ] = useState("");
   useEffect(() => { if (!open) setQ(""); }, [open]);
   const run = (fn: () => void) => { onOpenChange(false); fn(); };
@@ -43,7 +44,7 @@ export function CommandMenu({ open, onOpenChange }: { open: boolean; onOpenChang
         {ready.length > 0 && (
           <CommandGroup heading="Documents">
             {ready.slice(0, 40).map((d) => (
-              <CommandItem key={d.id} value={`doc ${d.name}`} onSelect={() => run(() => openViewer({ doc_id: d.id, doc_name: d.name, page: 1 }))}><FileText />{d.name}</CommandItem>
+              <CommandItem key={d.id} value={`doc ${d.name}`} onSelect={() => run(() => openEvidence([pageItem(d.id, d.name, 1)]))}><FileText />{d.name}</CommandItem>
             ))}
           </CommandGroup>
         )}

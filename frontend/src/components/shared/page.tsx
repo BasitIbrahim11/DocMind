@@ -1,12 +1,14 @@
 import type { LucideIcon } from "lucide-react";
 import { Card, CardContent } from "@/components/ui/card";
 import { cn } from "@/lib/utils";
+import { HeroCard, type Hue } from "./hero";
 import { IconTile, SectionHead, type Tint } from "./section";
 
-/** Every page starts with this card: icon, title, one-line description and the page's primary actions. */
-export function PageHeader({ icon, tint = "primary", title, description, actions, className }: {
-  icon: LucideIcon; tint?: Tint; title: string; description?: React.ReactNode; actions?: React.ReactNode; className?: string;
+/** Every page starts with this card. With an `art` it is the section's illustrated hero; without, a compact icon + title bar. */
+export function PageHeader({ icon, tint = "primary", title, description, actions, className, art, hue, eyebrow }: {
+  icon: LucideIcon; tint?: Tint; title: string; description?: React.ReactNode; actions?: React.ReactNode; className?: string; art?: React.ReactNode; hue?: Hue; eyebrow?: string;
 }) {
+  if (art) return <HeroCard icon={icon} eyebrow={eyebrow ?? title} title={title} description={description} actions={actions} art={art} hue={hue} className={className} />;
   return (
     <header className={cn("surface flex flex-wrap items-center gap-x-4 gap-y-3 card-pad", className)}>
       <IconTile icon={icon} tint={tint} className="h-12 w-12 rounded-2xl [&_svg]:h-6 [&_svg]:w-6" />

@@ -12,19 +12,32 @@ Upload PDFs and scans, then ask questions with page-level citations, extract val
 
 | | |
 |---|---|
-| **Ask & Reason** | Whole-document reasoning over text, tables, charts and page images. Every answer states its basis (stated / inferred / outside knowledge / not in document), confidence, calculation (safe evaluator, never model arithmetic), reasoning steps, follow-ups and clickable citations that highlight the cited region. |
-| **Insights** | Document type, executive summary, key metrics, findings, risks, opportunities, recommendations, outline and page-by-page summaries. **Export as Markdown report.** |
-| **Visual Intelligence** | Raster images and vector charts are detected, cropped and analysed (type, axes, data series, trend, anomalies). Ask questions about a single figure. |
-| **Extract** | Templates for invoices, receipts, résumés, contracts, ID documents and bank statements, plus auto-detect and custom fields. Per-field confidence, arithmetic validation (subtotal + tax = total, line items), **JSON / CSV export**. |
-| **Compare** | Semantic page alignment + line diff, and free-form comparison questions answered as an A/B table. |
+| **Ask & Reason** | Whole-document reasoning over text, tables, charts and page images, in one full-width column. Choose **Short · Balanced · Detailed** per question: the choice sets the instruction, the token budget and a word range the answer is checked against (a one-liner is rewritten once when Detailed was asked for). Every answer states its basis, confidence, calculation (safe evaluator, never model arithmetic), reasoning steps and follow-ups; every citation has an **Evidence** button — answers never open the viewer by themselves. |
+| **Evidence viewer** | One full-screen viewer shared by Ask, Extract, Compare, Verify, Insights, Search and Visual Intelligence: opens on the cited page, highlights the exact words / table / chart region (several at once), with page navigation, zoom, thumbnails, an evidence list and Close — the workspace underneath is untouched. See *How evidence works* below. |
+| **Insights** | Document type, an **executive summary at three lengths** (Short ≈ 2–3 sentences · Balanced · Detailed 300+ words with page references), key metrics with Evidence buttons, findings, risks, opportunities, recommendations, outline and page-by-page summaries. Summary sentences and the figures they quote link back to where they are printed. **Export as Markdown report.** |
+| **Visual Intelligence** | Raster images and vector charts are detected, cropped and analysed at **Short · Balanced · Detailed** depth (type and values → trend and insights → step-by-step reading, anomalies, relevance). **Grid and List views** show the same results — switching never loses an analysis. Ask questions about a single figure; Evidence shows the figure's region on its page. |
+| **Extract** | Templates for invoices, receipts, résumés, contracts, ID documents and bank statements, plus auto-detect and custom fields. Per-field confidence, arithmetic validation (subtotal + tax = total, line items), **JSON / CSV export**, and an **Evidence** button on every field and line item that is printed in the document. |
+| **Compare** | Semantic page alignment + line diff, shared passages, and free-form comparison questions answered as an A/B table. Every difference, similarity, table cell and source has an Evidence button marked **A** or **B** that opens the right document at the right page. |
 | **Search** *(new)* | Hybrid semantic + keyword search across the whole library, with highlighted matches that open the exact page. |
 | **Privacy Scan** *(new)* | Detects emails, phones, Luhn-validated card numbers, IBANs, SSNs, IPs, dates of birth, IDs — plus names and addresses via the VLM. **Downloads a redacted PDF** with the values removed from the file. |
-| **Verify Claims** *(new)* | Paste statements, get a verdict per claim (supported / partially supported / contradicted / not found) with exact quotes. Quotes are re-checked against the document text, so the model cannot "support" a claim with words that aren't there. |
+| **Verify Claims** *(new)* | Paste statements, get a verdict per claim (supported / partially supported / contradicted / not found) with exact quotes. Quotes are re-checked against the document text, so the model cannot "support" a claim with words that aren't there. Verdicts: **Supported · Partially supported · Contradicted · Insufficient evidence**. Supporting and contradicting passages open in the viewer; a claim the documents don't cover shows no evidence at all. |
 | **Timeline** *(new)* | Dated events from one or more documents on a single chronological timeline (regex finds dates; the model titles and categorises them); each event links to its page. |
 | **Command palette** *(new)* | `Ctrl/⌘+K`: jump anywhere, open a document, search or ask. |
 | **Accounts** | Argon2id passwords, TOTP two-factor with recovery codes, device management, CSRF protection, rate limiting, per-user storage quota, password reset by email. |
-| **Settings** | Next to the theme and notification controls in the top bar: appearance, citation style, answer mode, auto-delete, notifications — saved per account. Administrators also get an **AI model** panel: pick the local model or Ollama, load/unload it, run a real vision self-test and watch live VRAM. |
+| **Settings** | Opened from the top bar, in four categories: **General** (workspace, default answer length, citations, privacy, notifications), **Appearance**, **AI Models** (everyone sees the active model's real status; administrators switch between the local Qwen3-VL and Ollama, load/unload, run a vision self-test and watch live VRAM) and **System** (administrators: backend status, OCR, retrieval, GPU, storage, limits). |
 | **Live processing** | Uploads stream to disk as a raw body (instant, rejected early if too large). Each document shows its real stage — reading pages, embedding, saving index, ready — with a progress bar, while AI enrichment (summary, figures) finishes in the background without blocking use. |
+
+## How evidence works
+
+Highlights are never estimated. The backend (`evidence.py`) returns boxes in PDF points, taken from where text really is:
+
+* **Text PDFs** — the word boxes of the PDF's text layer; a quote is matched to the run of words that contains it (≥ 80 % of its words), and numbers and dates match across formatting (`110` = `$110.00`, `2015-03-03` = *March 3, 2015*).
+* **Scans and images** — the text lines RapidOCR detected, saved while indexing (computed once on demand for older documents).
+* **Tables and charts** — the layout regions the parser measured.
+
+Where a claim, answer sentence, extracted value, diff line or summary sentence can't be found on the page, there is **no highlight**: the citation still opens the page, and the viewer says "Exact location unavailable". Quotes the model invents are dropped; a verdict without a real quote is reported as *Insufficient evidence*. API: `sources[].boxes`, `claims[].evidence[]`, `extract.evidence{}`, `compare.pages[].added_boxes / removed_boxes / common[]`, `search.results[].boxes` — all `[x0, y0, x1, y1]` in the page's own coordinate space (`GET /api/documents/{id}/pages/{n}` returns its width and height).
+
+Request options: `POST /api/ask {"length": "short|balanced|detailed"}` (default: your saved preference), `GET /api/documents/{id}/summary?length=…`, `POST /api/documents/{id}/visuals/{page}/{idx}/analyze {"depth": "short|balanced|detailed"}`.
 
 ## Architecture
 
@@ -50,13 +63,14 @@ backend/app/
   llm.py                  model facade: exactly one active backend (local engine or Ollama), switching, health, JSON helpers
   ollama.py               Ollama client: health, model list/ps, chat, unload
   gpu.py · downloader.py  NVML GPU memory · resumable model download
-  parser.py · ocr.py      layout-aware parsing, tables, figures, OCR chain
+  parser.py · ocr.py      layout-aware parsing, tables, figures, OCR chain (OCR line boxes are kept for evidence)
+  evidence.py             where text really is on a page: word / OCR-line boxes, quote and sentence matching
   embeddings.py · retrieval.py · store.py   embeddings, BM25/FAISS/RRF, document store
   qa.py · insights.py · extract.py · compare.py · visual.py · privacy.py · report.py · verify.py · timeline.py
   auth.py · auth_routes.py · prefs.py · settings.py · deps.py
 backend/tests/            pytest suite
-frontend/src/app/        routes: (auth)/ login signup forgot reset · (app)/ dashboard documents search insights ask visuals extract compare verify timeline privacy account settings · viewer
-frontend/src/components/ ui (shadcn) · layout · shared · one folder per feature
+frontend/src/app/        routes: (auth)/ login signup forgot reset · (app)/ dashboard documents search insights ask visuals extract compare verify timeline privacy account settings
+frontend/src/components/ ui (shadcn) · layout · shared (hero, length control, answer card) · evidence (viewer + button) · illustrations (SVG scenes) · one folder per feature
 scripts/make_samples.py · scripts/live_check.py   sample documents · live end-to-end check against a running server
 docker/entrypoint.sh · Dockerfile · docker-compose.yml · run.py
 ```
@@ -95,7 +109,7 @@ Qwen3-VL-8B in bf16 needs ~17 GB. DocMind picks the mode from the free VRAM at l
 | 40-page document, fully indexed and AI-enriched | 97 s |
 | 6 concurrent questions during indexing | all answered, no errors, peak 9.6 GB |
 
-`scripts/live_check.py` produces these numbers on your own machine. The same 32 end-to-end checks pass with the local backend and with Ollama, both on the host and inside Docker.
+`scripts/live_check.py` produces these numbers on your own machine. The same end-to-end checks (54 with the local model, 52 with Ollama) pass inside Docker.
 
 ## Choosing the model backend
 
@@ -189,12 +203,13 @@ cd frontend && npm install && npm run typecheck && npm test
 
 ## Screenshots
 
-Captured from the running app with the real Qwen3-VL model.
+Captured from the running app (Docker, real Qwen3-VL model).
 
 | | |
 |---|---|
-| ![Ask & Reason with citation](docs/screenshots/ask.png) | ![Citation viewer](docs/screenshots/viewer.png) |
-| ![Compare](docs/screenshots/compare.png) | ![Verify claims](docs/screenshots/verify.png) |
-| ![Timeline](docs/screenshots/timeline.png) | ![Extract](docs/screenshots/extract.png) |
-| ![Model & GPU](docs/screenshots/model-gpu.png) | ![Dashboard](docs/screenshots/dashboard.png) |
+| ![Ask & Reason: answer length and Evidence buttons](docs/screenshots/ask.png) | ![Full-screen evidence viewer](docs/screenshots/viewer.png) |
+| ![Compare: A and B evidence](docs/screenshots/compare.png) | ![Verify claims](docs/screenshots/verify.png) |
+| ![Extract](docs/screenshots/extract.png) | ![Insights](docs/screenshots/insights.png) |
+| ![Visual Intelligence](docs/screenshots/visuals.png) | ![Timeline](docs/screenshots/timeline.png) |
+| ![AI Models settings](docs/screenshots/model-gpu.png) | ![Dashboard](docs/screenshots/dashboard.png) |
 | ![Search](docs/screenshots/search.png) | ![Privacy scan](docs/screenshots/privacy.png) |

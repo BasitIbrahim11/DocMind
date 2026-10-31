@@ -5,6 +5,7 @@ import { Button } from "@/components/ui/button";
 import { Hint } from "@/components/ui/tooltip";
 import { DropdownMenu, DropdownMenuContent, DropdownMenuItem, DropdownMenuSeparator, DropdownMenuTrigger } from "@/components/ui/dropdown-menu";
 import { useConfirm } from "@/components/shared/confirm";
+import { pageItem } from "@/lib/evidence";
 import type { DocRow } from "@/lib/types";
 import { useWorkspace } from "@/providers/workspace-provider";
 import { toast } from "sonner";
@@ -13,7 +14,7 @@ import { toast } from "sonner";
 export function DocActions({ d }: { d: DocRow }) {
   const router = useRouter();
   const confirm = useConfirm();
-  const { openViewer, setSel, remove } = useWorkspace();
+  const { openEvidence, setSel, remove } = useWorkspace();
   if (d.status === "uploading") return null;
   const go = (path: string) => { setSel([d.id]); router.push(path); }; // "use just this document" for the tool being opened
   const del = async () => {
@@ -23,7 +24,7 @@ export function DocActions({ d }: { d: DocRow }) {
   const ready = d.status === "ready";
   return (
     <div className="flex items-center justify-end gap-0.5">
-      {ready && <Hint label="View document"><Button variant="ghost" size="icon" aria-label="View document" onClick={() => openViewer({ doc_id: d.id, doc_name: d.name, page: 1 })}><Eye /></Button></Hint>}
+      {ready && <Hint label="View document"><Button variant="ghost" size="icon" aria-label="View document" onClick={() => openEvidence([pageItem(d.id, d.name, 1)])}><Eye /></Button></Hint>}
       {ready && <Hint label="Ask about this document"><Button variant="ghost" size="icon" aria-label="Ask about this document" onClick={() => go("/ask")}><MessageSquareText /></Button></Hint>}
       <DropdownMenu>
         <DropdownMenuTrigger asChild><Button variant="ghost" size="icon" aria-label="More actions"><MoreHorizontal /></Button></DropdownMenuTrigger>

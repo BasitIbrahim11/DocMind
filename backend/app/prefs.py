@@ -7,7 +7,7 @@ from . import auth, store
 DEFAULTS = {
     # workspace
     "landing": "dashboard", "doc_view": "grid", "language": "en", "theme": "light",
-    "show_activity": True, "remember_selection": True, "links_new_tab": False,
+    "show_activity": True, "remember_selection": True,
     # AI & documents
     "ai_summaries": True, "followups": True, "visual_ai": True, "auto_detect": True,
     "citation_style": "inline", "answer_length": "balanced",

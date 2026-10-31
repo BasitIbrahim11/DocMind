@@ -11,11 +11,11 @@ import { useWorkspace } from "@/providers/workspace-provider";
 import { CommandMenu, useCommandMenu } from "./command-menu";
 import { Sidebar } from "./sidebar";
 import { Topbar } from "./topbar";
-import { ViewerDrawer } from "./viewer-drawer";
+import { EvidenceViewer } from "@/components/evidence/evidence-viewer";
 
 export function AppShell({ children }: { children: React.ReactNode }) {
   const path = usePathname();
-  const { offline, viewer } = useWorkspace();
+  const { offline, evidence, closeEvidence } = useWorkspace();
   const [menu, setMenu] = useState(false);
   const [cmd, setCmd] = useCommandMenu();
   useEffect(() => setMenu(false), [path]);
@@ -43,7 +43,7 @@ export function AppShell({ children }: { children: React.ReactNode }) {
               <div key={path} className={cn("animate-fade-up", wide && "h-full")}>{children}</div>
             </main>
           </div>
-          {viewer && <ViewerDrawer view={viewer} />}
+          {evidence && <EvidenceViewer items={evidence.items} index={evidence.index} onClose={closeEvidence} />}
         </div>
         <CommandMenu open={cmd} onOpenChange={setCmd} />
         <Toaster />

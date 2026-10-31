@@ -33,6 +33,8 @@ def test_timeline_endpoint_sorts_events_and_is_owner_only(client, other_client, 
     dates = [e["date"] for e in res["events"]]
     assert res["method"] == "regex" and dates == sorted(dates) and dates[0] == "2021-03-03" and dates[-1] == "2025-11-20"
     assert all(e["doc_name"] == "history.pdf" for e in res["events"])
+    founded = next(e for e in res["events"] if e["date"] == "2021-03-03")
+    assert founded["boxes"] and "march" in _text_in(hist["id"], founded["page"], founded["boxes"][0]).lower()  # the event's sentence is highlighted
     assert other_client.post("/api/timeline", json={"doc_ids": [hist["id"]]}).status_code == 404
     assert client.post("/api/timeline", json={"doc_ids": []}).status_code == 422
 

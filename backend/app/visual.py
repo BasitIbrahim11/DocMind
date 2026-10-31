@@ -16,7 +16,7 @@ IMPORTANT: numbers printed on the chart (value labels, data labels, the "Chart l
 Reply as JSON with keys:
 "reasoning" [str] (your steps, incl. how values were read and any uncertainty),
 "type" (bar chart | line chart | pie chart | scatter | table image | diagram | screenshot | photo | map | other),
-"title", "description" (2-4 sentences on what it shows),
+"title", "description" (4-6 sentences: what it shows, how the values compare and what drives the pattern),
 "axes" {{"x": str, "y": str, "unit": str}} (null if not applicable),
 "series": [{{"name": str, "points": [{{"label": str, "value": number}}]}}]  (read values as precisely as possible, estimate if needed),
 "trend" (overall pattern, peaks, drops), "key_insights": [str, ...], "anomalies": [str, ...], "relevance": str (why this figure matters in the document)."""

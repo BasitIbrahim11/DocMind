@@ -4,10 +4,11 @@ import { useRouter } from "next/navigation";
 import { toast } from "sonner";
 import { api, del, put, uploadFile } from "@/lib/api";
 import { applyAppearance, DEFAULT_PREFS } from "@/lib/prefs";
-import type { Dashboard, DocMeta, PendingUpload, Prefs, Status } from "@/lib/types";
+import type { Dashboard, DocMeta, EvidenceItem, PendingUpload, Prefs, Status } from "@/lib/types";
 import { useSession } from "./session-provider";
 
-export interface ViewTarget { doc_id: string; doc_name?: string; page: number; bbox?: number[] | null }
+/** What the full-screen evidence viewer shows: the places to look at, and which one is active. */
+interface EvidenceTarget { items: EvidenceItem[]; index: number }
 
 interface WorkspaceCtx {
   docs: DocMeta[];
@@ -27,9 +28,10 @@ interface WorkspaceCtx {
   upload: (files: File[]) => Promise<void>;
   remove: (id: string) => Promise<void>;
   removeMany: (ids: string[]) => Promise<number>;
-  viewer: ViewTarget | null;
-  openViewer: (v: ViewTarget) => void;
-  closeViewer: () => void;
+  evidence: EvidenceTarget | null;
+  /** Opens the full-screen viewer on `items[start]`; with no boxes it just shows the page. Nothing underneath is touched. */
+  openEvidence: (items: EvidenceItem[], start?: number) => void;
+  closeEvidence: () => void;
   /** Sends a question to Ask & Reason (used by the command menu and Insights). */
   askQuestion: (q: string) => void;
 }
@@ -56,7 +58,7 @@ export function WorkspaceProvider({ children }: { children: React.ReactNode }) {
   const [dash, setDash] = useState<Dashboard | null>(null);
   const [offline, setOffline] = useState(false);
   const [prefs, setPrefsState] = useState<Prefs | null>(null);
-  const [viewer, setViewer] = useState<ViewTarget | null>(null);
+  const [evidence, setEvidence] = useState<EvidenceTarget | null>(null);
   const polling = useRef(false);
 
   // ---- preferences
@@ -148,13 +150,8 @@ export function WorkspaceProvider({ children }: { children: React.ReactNode }) {
     return ids.length - gone.length; // how many failed
   }, [refresh, setSel]);
 
-  const openViewer = useCallback((v: ViewTarget) => {
-    if (prefs?.links_new_tab) {
-      const box = v.bbox ? `&bbox=${v.bbox.map((n) => Math.round(n)).join(",")}` : "";
-      window.open(`/viewer?doc=${encodeURIComponent(v.doc_id)}&page=${v.page}${box}`, "_blank", "noopener");
-    } else setViewer(v);
-  }, [prefs?.links_new_tab]);
-  const closeViewer = useCallback(() => setViewer(null), []);
+  const openEvidence = useCallback((items: EvidenceItem[], start = 0) => { if (items.length) setEvidence({ items, index: Math.min(Math.max(0, start), items.length - 1) }); }, []);
+  const closeEvidence = useCallback(() => setEvidence(null), []);
   const askQuestion = useCallback((q: string) => { try { sessionStorage.setItem("docmind.q", q); } catch { /* ignore */ } router.push("/ask"); }, [router]);
 
   const ready = useMemo(() => docs.filter((d) => d.status === "ready"), [docs]);
@@ -162,7 +159,7 @@ export function WorkspaceProvider({ children }: { children: React.ReactNode }) {
 
   if (!prefs) return null; // the shell shows its own loading state until preferences arrive
   return (
-    <Ctx.Provider value={{ docs, ready, pending, sel, selReady, setSel, toggle, status, dash, offline, busy, prefs, setPrefs, refresh, upload, remove, removeMany, viewer, openViewer, closeViewer, askQuestion }}>
+    <Ctx.Provider value={{ docs, ready, pending, sel, selReady, setSel, toggle, status, dash, offline, busy, prefs, setPrefs, refresh, upload, remove, removeMany, evidence, openEvidence, closeEvidence, askQuestion }}>
       {children}
     </Ctx.Provider>
   );

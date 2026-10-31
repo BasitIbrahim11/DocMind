@@ -1,6 +1,7 @@
 "use client";
 import Link from "next/link";
 import { AlertTriangle, CheckCircle2, CircleSlash, Cpu, Download, Loader2, PlugZap, type LucideIcon } from "lucide-react";
+import { Badge } from "@/components/ui/badge";
 import { Progress } from "@/components/ui/progress";
 import type { ModelInfo, ModelState } from "@/lib/types";
 import { cn } from "@/lib/utils";
@@ -23,19 +24,24 @@ export const STATE_META: Record<ModelState, { label: string; dot: string; tone: 
 export const backendLabel = (b: ModelInfo["backend"]) => (b === "ollama" ? "Ollama" : "Local");
 export const modelLabel = (m: ModelInfo) => [m.model ?? "No model", m.backend === "local" && m.quantization && m.quantization !== "none" ? m.quantization.replace("bit", "-bit") : null].filter(Boolean).join(" · ");
 
-/** One-line model status for the sidebar: a dot, the model, the backend and the real state. */
-export function ModelLine({ m }: { m: ModelInfo }) {
+/** The active model as the backend really reports it: which model and backend, its state, whether it reads images, precision and device. */
+export function ModelSummary({ m }: { m: ModelInfo }) {
   const meta = STATE_META[m.state];
-  const precision = m.backend === "local" && m.quantization && m.quantization !== "none" ? ` · ${m.quantization.replace("bit", "-bit")}` : "";
+  const Icon = meta.icon;
+  const rows: [string, string][] = [
+    ["Backend", backendLabel(m.backend)], ["Model", m.model ?? "None selected"], ["Vision", m.vision ? "Reads page images and charts" : "Text only"],
+    ["Precision", m.backend === "local" ? (m.quantization ? (m.quantization === "none" ? "bf16" : m.quantization.replace("bit", "-bit NF4")) : "Chosen when loaded") : m.quantization ?? "—"],
+    ["Device", m.device ?? (m.backend === "ollama" ? "Managed by Ollama" : "—")],
+  ];
   return (
-    <div className="space-y-1" title={m.detail}>
-      <div className="flex items-center gap-2 text-white">
-        <span className={cn("h-2 w-2 shrink-0 rounded-full", meta.dot)} />
-        <span className="truncate font-semibold">{m.model ?? "No model"}</span>
+    <div className="space-y-4">
+      <div className="flex flex-wrap items-center gap-3">
+        <Badge variant={meta.tone} className="gap-1.5 px-3 py-1 text-[13px]"><Icon className={cn("h-3.5 w-3.5", (m.state === "loading" || m.state === "downloading") && "animate-spin")} />{meta.label}{m.state === "downloading" && m.progress != null ? ` ${Math.round(m.progress * 100)}%` : ""}</Badge>
+        <span className="min-w-0 flex-1 basis-64 text-sm text-muted-foreground">{m.detail}</span>
       </div>
-      <div className="truncate pl-4 text-sidebar-muted">
-        {backendLabel(m.backend)}{precision} · {meta.label}{m.state === "downloading" && m.progress != null ? ` ${Math.round(m.progress * 100)}%` : ""}
-      </div>
+      {m.state === "downloading" && m.progress != null && <Progress value={m.progress * 100} className="h-1.5" aria-label="Model download progress" />}
+      <dl className="grid gap-x-6 gap-y-2 text-[13px] sm:grid-cols-2">{rows.map(([k, v]) => <div key={k} className="flex justify-between gap-3 border-b border-dashed py-1.5"><dt className="text-muted-foreground">{k}</dt><dd className="truncate text-right font-semibold" title={v}>{v}</dd></div>)}</dl>
+      {m.error && <p className="text-xs text-destructive">Last error: {m.error}</p>}
     </div>
   );
 }

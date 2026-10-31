@@ -11,7 +11,10 @@ vi.mock("next/link", async () => {
 });
 vi.mock("@/providers/session-provider", () => ({ useSession: () => ({ user: { id: 1, name: "Basit Ibrahim", email: "b@x.io", role: "admin" }, signOut: vi.fn() }) }));
 vi.mock("@/providers/workspace-provider", () => ({
-  useWorkspace: () => ({ busy: false, prefs: { theme: "light", visual_ai: true }, setPrefs: vi.fn(), dash: { events: [] }, status: null, offline: false }),
+  useWorkspace: () => ({
+    busy: false, prefs: { theme: "light", visual_ai: true }, setPrefs: vi.fn(), dash: { events: [], storage: { used: 1024, quota: 2048 } }, offline: false,
+    status: { llm: { model: "Qwen3-VL-8B-Instruct", backend: "local", state: "ready" }, gpu: { name: "RTX 4070", total_mb: 12288, used_mb: 8000, free_mb: 4288 } },
+  }),
 }));
 
 import { TooltipProvider } from "@/components/ui/tooltip";
@@ -27,6 +30,13 @@ describe("navigation layout", () => {
     expect(within(nav).queryByRole("link", { name: "Settings" })).toBeNull();
     expect(within(nav).getByRole("link", { name: "Compare" })).toBeInTheDocument();
     expect(within(nav).getByRole("link", { name: "Verify Claims" })).toBeInTheDocument();
+  });
+
+  it("shows no backend, model or GPU details in the sidebar (they live in Settings)", () => {
+    render(<Sidebar />);
+    const nav = screen.getByRole("navigation", { name: "Main" });
+    for (const t of [/backend/i, /gpu/i, /qwen/i, /ollama/i, /standing by|ready/i]) expect(within(nav).queryByText(t)).toBeNull();
+    expect(within(nav).getByText("Storage")).toBeInTheDocument(); // the account's own storage quota stays
   });
 
   it("places Settings in the top bar's utility cluster, after Theme and Notifications", () => {

@@ -1,4 +1,5 @@
 "use client";
+import { EvidenceButton } from "@/components/evidence/evidence-button";
 import { Fragment, useEffect, useRef, useState } from "react";
 import { useSearchParams } from "next/navigation";
 import { FileText, Search as SearchIcon, Table2, Image as ImageIcon } from "lucide-react";
@@ -21,7 +22,7 @@ function Highlight({ text, terms }: { text: string; terms: string[] }) {
 }
 
 export function Search() {
-  const { ready, openViewer, askQuestion } = useWorkspace();
+  const { ready, askQuestion } = useWorkspace();
   const params = useSearchParams();
   const [q, setQ] = useState(params.get("q") || "");
   const [scope, setScope] = useState<string[]>([]);
@@ -71,7 +72,7 @@ export function Search() {
                     <span className="ml-auto flex items-center gap-2 text-xs font-semibold text-muted-foreground" title="Relevance"><span className="h-1.5 w-16 overflow-hidden rounded-full bg-secondary"><i className="block h-full rounded-full bg-primary" style={{ width: Math.max(8, h.relevance * 100) + "%" }} /></span>{Math.round(h.relevance * 100)}%</span>
                   </div>
                   <p className="whitespace-pre-line text-sm leading-relaxed text-foreground/90"><Highlight text={h.snippet} terms={h.terms} /></p>
-                  <div className="flex gap-2"><Button size="sm" variant="secondary" onClick={() => openViewer({ doc_id: h.doc_id, doc_name: h.doc_name, page: h.page, bbox: h.bbox })}>Open page</Button>
+                  <div className="flex gap-2"><EvidenceButton items={[{ doc_id: h.doc_id, doc_name: h.doc_name, page: h.page, boxes: h.boxes, quote: h.snippet }]} label={h.boxes.length ? "Evidence" : "Open page"} />
                     <Button size="sm" variant="ghost" onClick={() => askQuestion(`${last.current} (in ${h.doc_name})`)}>Ask about this</Button></div>
                 </CardContent></Card>
               );

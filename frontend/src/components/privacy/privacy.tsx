@@ -11,6 +11,7 @@ import { Button } from "@/components/ui/button";
 import { Card, CardContent } from "@/components/ui/card";
 import { api, post, postBlob } from "@/lib/api";
 import { download } from "@/lib/format";
+import { pageItem } from "@/lib/evidence";
 import type { PrivacyResult } from "@/lib/types";
 import { cn } from "@/lib/utils";
 import { useWorkspace } from "@/providers/workspace-provider";
@@ -19,7 +20,7 @@ const RISK = { none: ["No sensitive data", "success"], low: ["Low risk", "succes
 const SEV = { high: "destructive", medium: "warning", low: "default" } as const;
 
 export function Privacy() {
-  const { ready, sel, openViewer } = useWorkspace();
+  const { ready, sel, openEvidence } = useWorkspace();
   const [target, setTarget] = useState(() => (sel.length === 1 ? sel[0] : ""));
   const [res, setRes] = useState<PrivacyResult | null>(null);
   const [busy, setBusy] = useState<"" | "scan" | "redact">("");
@@ -73,7 +74,7 @@ export function Privacy() {
                   <tr key={i} className="hover:bg-accent/50">
                     <td className="p-2 font-semibold">{g.label}</td><td className="p-2 font-mono text-[13px]">{g.preview}</td>
                     <td className="p-2"><Badge variant={SEV[g.severity]}>{g.severity}</Badge></td><td className="p-2 tabular-nums">×{g.count}</td>
-                    <td className="p-2"><div className="flex flex-wrap gap-1">{g.pages.slice(0, 8).map((p) => <button key={p} onClick={() => openViewer({ doc_id: target, doc_name: doc.name, page: p })} className={cn("rounded-md bg-muted px-1.5 py-0.5 text-xs font-semibold hover:bg-primary-soft hover:text-primary")}>{p}</button>)}{g.pages.length > 8 && <span className="text-xs text-muted-foreground">+{g.pages.length - 8}</span>}</div></td>
+                    <td className="p-2"><div className="flex flex-wrap gap-1">{g.pages.slice(0, 8).map((p) => <button key={p} onClick={() => openEvidence([pageItem(target, doc.name, p)])} className={cn("rounded-md bg-muted px-1.5 py-0.5 text-xs font-semibold hover:bg-primary-soft hover:text-primary")}>{p}</button>)}{g.pages.length > 8 && <span className="text-xs text-muted-foreground">+{g.pages.length - 8}</span>}</div></td>
                   </tr>))}</tbody>
               </table></div>
             )}

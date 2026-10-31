@@ -29,6 +29,12 @@ def _attributed(doc_id: str, side: str, hits: list[dict], text: str) -> dict | N
     return {"doc_id": doc_id, "side": side, "page": m["page"], "boxes": m["boxes"], "quote": m["sentence"]} if m else None
 
 
+def _figure_row(doc_id: str, side: str, hits: list[dict], cell) -> dict | None:
+    """When the model gave no usable quote: the figure a table cell states ("$120 million"), if it is printed on a page it was shown."""
+    found = evidence.figures(str(cell or ""), [(h["doc_id"], h["page"]) for h in hits], limit=1) if hits else []
+    return {"doc_id": doc_id, "side": side, "page": found[0]["page"], "boxes": found[0]["boxes"], "quote": found[0]["phrase"]} if found else None
+
+
 def compare(a_id: str, b_id: str, summarize: bool = True) -> dict:
     A, B = store.load(a_id), store.load(b_id)
     if not A or not B:
@@ -105,12 +111,14 @@ def ask(a_id: str, b_id: str, question: str, history: list[dict] | None = None, 
         if data and data.get("answer"):
             answer = str(data["answer"])
             rows = [r for r in (data.get("comparison") or []) if isinstance(r, dict)] if isinstance(data.get("comparison"), list) else []
+            quotes = list(data.get("evidence") or []) if isinstance(data.get("evidence"), list) else []
             for r in rows:  # a row's "A" / "B" cell links to its source only when the quoted text is really on that page
-                r["a_evidence"] = _evidence_row(a_id, "A", r.pop("a_page", None), r.pop("a_quote", None))
-                r["b_evidence"] = _evidence_row(b_id, "B", r.pop("b_page", None), r.pop("b_quote", None))
+                r["a_evidence"] = _evidence_row(a_id, "A", r.pop("a_page", None), r.pop("a_quote", None)) or _figure_row(a_id, "A", ha, r.get("a"))
+                r["b_evidence"] = _evidence_row(b_id, "B", r.pop("b_page", None), r.pop("b_quote", None)) or _figure_row(b_id, "B", hb, r.get("b"))
+                quotes += [{"doc": e["side"], "page": e["page"], "quote": e["quote"]} for e in (r["a_evidence"], r["b_evidence"]) if e]
             return {"answer": answer, "reasoning": llm.as_list(data.get("reasoning_steps"), 8), "comparison": rows,
                     "follow_ups": llm.as_list(data.get("follow_ups"), 3), "mode": "vlm" if imgs else "llm",
-                    "sources": evidence.build_sources(ha + hb, answer, data.get("evidence"), None, side)}
+                    "sources": evidence.build_sources(ha + hb, answer, quotes, None, side)}
     ea = qa._extractive(question, ha, L["sentences"]) if ha else "No relevant content found."
     eb = qa._extractive(question, hb, L["sentences"]) if hb else "No relevant content found."
     answer = f"Document A ({na}): {ea}\n\nDocument B ({nb}): {eb}\n\nConnect a vision/language model for deeper comparative reasoning."

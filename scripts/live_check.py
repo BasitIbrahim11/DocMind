@@ -8,12 +8,14 @@ Creates (or signs in as) a throwaway user, uploads the sample documents, exercis
 latency and GPU memory, and exits non-zero if a check fails. With --require-ai it also fails when any step fell back to a
 non-model code path."""
 import argparse
+import re
 import subprocess
 import sys
 import time
 from pathlib import Path
 
 import httpx
+import pymupdf
 
 SAMPLES = Path(__file__).resolve().parent.parent / "samples"
 H = {"X-Requested-With": "docmind"}
@@ -32,6 +34,19 @@ def vram() -> str:
 def check(ok: bool, label: str, detail: str = ""):
     results.append((ok, label))
     print(f"  {'PASS' if ok else 'FAIL'}  {label}" + (f"  — {detail}" if detail else ""), flush=True)
+
+
+def words(text: str | None) -> int:
+    return len(re.findall(r"\w+", text or ""))
+
+
+def box_text(path: Path, page: int, boxes: list) -> str:
+    """The text that really sits inside the evidence boxes of a sample PDF (empty for scans: those are checked by OCR elsewhere)."""
+    d = pymupdf.open(path)
+    try:
+        return " ".join(d[page - 1].get_text("text", clip=pymupdf.Rect(b)).replace("\n", " ").strip() for b in boxes)
+    finally:
+        d.close()
 
 
 def has(text: str, *needles: str) -> bool:
@@ -124,12 +139,37 @@ def main():
         check(j.get("mode") in ("vlm", "llm", "refusal"), "answered by the model")
     print(f"  VRAM after Q&A: {vram()}")
 
+    print("== answer length and evidence")
+    q = "What was the annual revenue in 2023 and how did it change from 2022?"
+    got = {}
+    for length in ("short", "balanced", "detailed"):
+        r, dt = call("POST", "/ask", json={"question": q, "doc_ids": [r23], "length": length})
+        got[length] = r.json()
+        print(f"  [{length}] {words(got[length]['answer'])} words in {dt:.1f}s")
+    n = {k: words(v["answer"]) for k, v in got.items()}
+    check(n["short"] < n["balanced"] < n["detailed"] or not ai, "Short < Balanced < Detailed answers", str(n))
+    check(bool(got["detailed"].get("reasoning")) or not ai, "Detailed shows its reasoning steps")
+    located = [s for v in got.values() for s in v["sources"] if s["boxes"] and s["doc_id"] == r23]
+    check(bool(located), "citations carry evidence boxes", f"{len(located)} located")
+    for s in located[:3]:
+        txt = box_text(SAMPLES / "annual_report_2023.pdf", s["page"], s["boxes"])
+        check(bool(txt.strip()), f"box on p.{s['page']} ({s['locate']}) covers real text", txt[:70])
+    check(all(not v.get("sources") for v in [c.post("/ask", json={"question": "zebra quantum submarine", "doc_ids": [r23]}).json()]), "a refusal has no citations")
+    sw = {}
+    for length in ("short", "balanced", "detailed"):
+        j = c.get(f"/documents/{r23}/summary", params={"length": length}).json()
+        sw[length] = j["words"]
+        for e in j["evidence"][:2]:
+            check(bool(box_text(SAMPLES / "annual_report_2023.pdf", e["page"], e["boxes"]).strip()), f"{length} summary evidence on p.{e['page']} is real text")
+    check(sw["short"] < sw["balanced"] < sw["detailed"] or not ai, "executive summary length options", str(sw))
+
     print("== extract")
     r, dt = call("POST", "/extract", json={"doc_id": scan, "mode": "invoice"})
     j = r.json()
     print(f"  ({dt:.1f}s, method={j['method']}) {j['data']}")
     check(j["data"].get("invoice_number") == "INV-2041" and float(j["data"].get("total_amount") or 0) == 110.0, "invoice extracted from the scan (OCR → JSON)")
     check(j["valid"], "arithmetic validation passed", str(j["errors"]))
+    check({"invoice_number", "total_amount"} <= set(j["evidence"]) and all(e["boxes"] for e in j["evidence"].values()), "extracted fields have OCR evidence boxes", str(sorted(j["evidence"])))
     check(j["method"] == "llm" or not a.require_ai, "extraction by model", j["method"])
     r, dt = call("POST", "/extract", json={"doc_id": r23, "mode": "auto"})
     print(f"  auto-detect ({dt:.1f}s): {str(r.json()['data'])[:240]}")
@@ -143,6 +183,13 @@ def main():
     j = r.json()
     print(f"  A ({dt:.1f}s, {j['mode']}): {j['answer'][:300]}")
     check(has(j["answer"], "150") or has(j["answer"], "120"), "comparison answer cites the changed numbers")
+    check(all(s["doc_id"] == (r23 if s["side"] == "A" else r24) for s in j["sources"]), "A and B citations point at the right documents")
+    diff = c.post("/compare", json={"a": r23, "b": r24}).json()
+    added = [(p, k) for p in diff["pages"] for k in range(len(p["added"][:12])) if p.get("added_boxes") and p["added_boxes"][k]]
+    check(bool(added), "changed lines are located in their own document", f"{len(added)} added lines with boxes")
+    if added:
+        p, k = added[0]
+        check(has(box_text(SAMPLES / "annual_report_2024.pdf", p["b_page"], p["added_boxes"][k]), *p["added"][k].split()[:3]), "the highlight for an added line is that line")
 
     print("== verify claims")
     r, dt = call("POST", "/verify", json={"doc_ids": [r23], "text": "Northwind Energy was founded in Lisbon in 2015.\nThe company employed 9,000 people in 2023.\nRevenue reached $120 million in 2023."})
@@ -151,6 +198,10 @@ def main():
         print(f"  [{x['verdict']:<19}] {x['claim']}  ({x['method']})")
     by = {x["claim"]: x["verdict"] for x in j["results"]}
     check(by.get("Revenue reached $120 million in 2023.") == "supported", "true claim supported")
+    ev = {x["claim"]: x["evidence"] for x in j["results"]}
+    check(bool(ev.get("Revenue reached $120 million in 2023.")) and all(e["boxes"] or e["page"] for e in ev["Revenue reached $120 million in 2023."]), "supported claim carries evidence")
+    k = c.post("/verify", json={"doc_ids": [r23], "text": "The CEO of Northwind is Maria Silva."}).json()["results"][0]
+    check(k["verdict"] == "not_found" and k["evidence"] == [] and k["quotes"] == [], "a claim the documents don't cover has no evidence")
     check(by.get("The company employed 9,000 people in 2023.") in ("contradicted", "not_found"), "false claim not supported")
     check(all(x["method"] == "ai" for x in j["results"]) or not a.require_ai, "verification by model")
 
@@ -166,9 +217,15 @@ def main():
     figs = c.get(f"/documents/{r23}/visuals").json()
     check(len(figs) >= 1, "figure detected")
     if figs:
-        r, dt = call("POST", f"/documents/{r23}/visuals/{figs[0]['page']}/{figs[0]['index']}/analyze")
-        j = r.json()
-        print(f"  ({dt:.1f}s, {j['method']}) type={j.get('type')} trend={j.get('trend')} series={str(j.get('series'))[:200]}")
+        base = f"/documents/{r23}/visuals/{figs[0]['page']}/{figs[0]['index']}"
+        depth = {}
+        for d in ("short", "balanced", "detailed"):
+            r, dt = call("POST", base + "/analyze", json={"depth": d})
+            depth[d] = r.json()
+            print(f"  [{d}] ({dt:.1f}s, {depth[d]['method']}) type={depth[d].get('type')} description={words(depth[d].get('description'))} words, reasoning steps={len(depth[d].get('reasoning') or [])}")
+        j = depth["detailed"]
+        check([depth[d].get("depth") for d in depth] == ["short", "balanced", "detailed"] or not ai, "figure analysis records its depth")
+        check(not depth["short"].get("reasoning") and bool(j.get("reasoning")) or not ai, "only the detailed analysis includes step-by-step reasoning")
         check(j["method"] == "vlm" or not a.require_ai, "chart analysed by the vision model")
         r, dt = call("POST", f"/documents/{r23}/visuals/{figs[0]['page']}/{figs[0]['index']}/ask", json={"question": "What was the revenue in the last year shown?"})
         print(f"  figure Q ({dt:.1f}s): {r.json()['answer'][:200]}")
