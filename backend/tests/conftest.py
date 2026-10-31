@@ -8,7 +8,7 @@ from pathlib import Path
 
 DATA = tempfile.mkdtemp(prefix="docmind-test-")
 atexit.register(shutil.rmtree, DATA, ignore_errors=True)
-os.environ.update(DOCMIND_DATA=DATA, DOCMIND_LLM_DISABLE="1", DOCMIND_EMBED_MODEL="hashing", DOCMIND_TRUST_PROXY="1",
+os.environ.update(DOCMIND_DATA=DATA, DOCMIND_LLM_DISABLE="1", DOCMIND_EMBED_MODEL="hashing", DOCMIND_TRUST_PROXY="1", DOCMIND_PARSE_WORKERS="1",
                   DOCMIND_SMTP_HOST="smtp.invalid", DOCMIND_SMTP_FROM="noreply@docmind.test")
 sys.path.insert(0, str(Path(__file__).parent.parent))
 sys.path.insert(0, str(Path(__file__).parent))
@@ -41,6 +41,26 @@ REPORT = make_pdf([
 ])
 
 
+class _InlineExecutor:
+    """Runs indexing jobs immediately, so a test can upload and then assert on the finished document."""
+
+    def submit(self, fn, *a, **k):
+        from concurrent.futures import Future
+        f = Future()
+        try:
+            f.set_result(fn(*a, **k))
+        except BaseException as e:  # noqa
+            f.set_exception(e)
+        return f
+
+
+@pytest.fixture(scope="session", autouse=True)
+def _inline_indexing():
+    from app import store
+    store._executor = _InlineExecutor()
+    yield
+
+
 @pytest.fixture(scope="session")
 def app():
     from app.main import app as fastapi_app
@@ -61,7 +81,7 @@ def client(app):
 @pytest.fixture()
 def doc(client):
     """The sample report, uploaded and fully processed (TestClient runs background tasks before returning)."""
-    r = client.post("/api/documents", files={"file": ("report.pdf", REPORT, "application/pdf")})
+    r = client.post("/api/documents", content=REPORT, headers={"X-File-Name": "report.pdf"})
     assert r.status_code == 200, r.text
     meta = client.get(f"/api/documents/{r.json()['id']}").json()
     assert meta["status"] == "ready", meta

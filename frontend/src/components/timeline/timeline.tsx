@@ -3,7 +3,7 @@ import { useMemo, useState } from "react";
 import { CalendarClock, Eye, RefreshCw } from "lucide-react";
 import { EmptyState, Spinner } from "@/components/shared/empty-state";
 import { MultiDocSelect } from "@/components/shared/doc-select";
-import { Hero } from "@/components/shared/section";
+import { Page } from "@/components/shared/page";
 import { Badge } from "@/components/ui/badge";
 import { Button } from "@/components/ui/button";
 import { Card, CardContent } from "@/components/ui/card";
@@ -39,10 +39,8 @@ export function Timeline() {
   }, [res, cat]);
 
   return (
-    <div className="mx-auto max-w-4xl space-y-5">
-      <Hero tag={<><CalendarClock className="h-3.5 w-3.5" />Chronology</>} title={<>Every date,<br /><span className="text-primary">in order</span></>}>
-        Pulls dated events out of one or more documents — founding dates, deadlines, meetings, contract terms — and lines them up on one timeline. Each event links to the page it came from.
-      </Hero>
+    <Page icon={CalendarClock} tint="blue" title="Timeline" width="max-w-4xl"
+      description="Dated events from one or more documents — founding dates, deadlines, meetings, contract terms — in one chronological view. Each event links to its page.">
       <Card><CardContent className="space-y-3">
         <MultiDocSelect docs={ready} value={selReady} onChange={(v) => { setSel(v); setRes(null); }} placeholder={ready.length ? "Select one or more documents…" : "No documents ready yet"} />
         <div className="flex flex-wrap items-center justify-between gap-3">
@@ -84,6 +82,6 @@ export function Timeline() {
           </ol>
         </>
       )}
-    </div>
+    </Page>
   );
 }

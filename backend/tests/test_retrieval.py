@@ -26,8 +26,8 @@ def test_vector_index_returns_nearest_neighbours():
 
 
 def test_hybrid_retrieval_finds_the_right_page_across_documents(client):
-    a = client.post("/api/documents", files={"file": ("a.pdf", make_pdf([["Solar power programme", "The board approved solar panels for every site."]]), "application/pdf")}).json()["id"]
-    b = client.post("/api/documents", files={"file": ("b.pdf", make_pdf([["Employee handbook", "Vacation policy: 25 days per year."]]), "application/pdf")}).json()["id"]
+    a = client.post("/api/documents", content=make_pdf([["Solar power programme", "The board approved solar panels for every site."]]), headers={"X-File-Name": "a.pdf"}).json()["id"]
+    b = client.post("/api/documents", content=make_pdf([["Employee handbook", "Vacation policy: 25 days per year."]]), headers={"X-File-Name": "b.pdf"}).json()["id"]
     hits = store.retrieve("how many vacation days do employees get", [a, b], 3)
     assert hits and hits[0]["doc_id"] == b and hits[0]["doc_name"] == "b.pdf"
     hits = store.retrieve("solar panels", [a, b], 3)

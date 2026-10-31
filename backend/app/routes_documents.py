@@ -1,8 +1,12 @@
 """Document library: upload, listing, page images, figures, overview, report and privacy endpoints."""
 import re
+import uuid
+from pathlib import Path
+from urllib.parse import unquote
 
-from fastapi import APIRouter, BackgroundTasks, Depends, File, HTTPException, UploadFile
+from fastapi import APIRouter, Depends, HTTPException, Request
 from fastapi.responses import Response
+from starlette.concurrency import run_in_threadpool
 from pydantic import BaseModel, Field
 
 from . import auth, config, insights, llm, prefs, privacy, report, store, visual
@@ -39,25 +43,50 @@ def documents(user: dict = Depends(current_user)):
 
 
 @router.post("")
-async def upload(bg: BackgroundTasks, file: UploadFile = File(...), user: dict = Depends(current_user)):
-    ext = (file.filename or "").rsplit(".", 1)[-1].lower()
+async def upload(request: Request, user: dict = Depends(current_user)):
+    """The file is the raw request body (filename in `X-File-Name`, URL-encoded). It is streamed to disk in 1 MB writes, never
+    held in memory, and an oversized or over-quota upload is refused from Content-Length before a single byte is read."""
+    name = Path(unquote(request.headers.get("x-file-name", "")).strip()).name[:255]
+    ext = name.rsplit(".", 1)[-1].lower() if "." in name else ""
     if ext not in ALLOWED:
-        raise HTTPException(400, f"Unsupported file type .{ext}")
+        raise HTTPException(400, f"Unsupported file type .{ext}" if ext else "Missing file name (X-File-Name header)")
     limit = config.MAX_UPLOAD_MB * 1024 * 1024
-    buf = bytearray()
-    while chunk := await file.read(1024 * 1024):  # stop early instead of buffering an oversized upload
-        buf += chunk
-        if len(buf) > limit:
-            raise HTTPException(413, "File too large")
-    content = bytes(buf)
-    if not content:
-        raise HTTPException(400, "Empty file")
-    if not valid_upload(ext, content[:8]):
-        raise HTTPException(400, f"This file is not a valid .{ext}")
-    if config.STORAGE_QUOTA_MB and store.used_bytes(user["id"]) + len(content) > config.STORAGE_QUOTA_MB * 1048576:
+    quota = config.STORAGE_QUOTA_MB * 1048576
+    used = store.used_bytes(user["id"])
+    declared = int(request.headers.get("content-length") or 0)
+    if declared > limit:
+        raise HTTPException(413, f"File too large (limit {config.MAX_UPLOAD_MB} MB)")
+    if quota and used + declared > quota:
         raise HTTPException(413, "Storage is full. Delete some documents to free up space.")
-    meta = store.create(file.filename, content, user["id"])
-    bg.add_task(store.process, meta["id"])
+    tmp = config.DATA_DIR / f".upload-{uuid.uuid4().hex}"
+    size, head, buf = 0, b"", bytearray()
+    try:
+        with open(tmp, "wb") as out:
+            async for chunk in request.stream():
+                if len(head) < 8:
+                    head += chunk[:8 - len(head)]
+                    if len(head) >= 8 and not valid_upload(ext, head):
+                        raise HTTPException(400, f"This file is not a valid .{ext}")
+                size += len(chunk)
+                if size > limit:
+                    raise HTTPException(413, f"File too large (limit {config.MAX_UPLOAD_MB} MB)")
+                buf += chunk
+                if len(buf) >= 1048576:
+                    await run_in_threadpool(out.write, bytes(buf))
+                    buf.clear()
+            if buf:
+                await run_in_threadpool(out.write, bytes(buf))
+        if size == 0:
+            raise HTTPException(400, "Empty file")
+        if len(head) < 8 or not valid_upload(ext, head):
+            raise HTTPException(400, f"This file is not a valid .{ext}")
+        if quota and used + size > quota:
+            raise HTTPException(413, "Storage is full. Delete some documents to free up space.")
+        meta = store.create_from_file(name, tmp, size, user["id"])
+    except BaseException:
+        tmp.unlink(missing_ok=True)
+        raise
+    store.enqueue(meta["id"])
     return public(meta)
 
 

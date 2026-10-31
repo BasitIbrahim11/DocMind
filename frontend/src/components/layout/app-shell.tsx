@@ -3,12 +3,12 @@ import { useEffect, useState } from "react";
 import { usePathname } from "next/navigation";
 import { AlertTriangle } from "lucide-react";
 import { ConfirmProvider } from "@/components/shared/confirm";
+import { ModelBanner } from "@/components/shared/model-status";
 import { Toaster } from "@/components/ui/sonner";
 import { TooltipProvider } from "@/components/ui/tooltip";
 import { cn } from "@/lib/utils";
 import { useWorkspace } from "@/providers/workspace-provider";
 import { CommandMenu, useCommandMenu } from "./command-menu";
-import { ACCOUNT_PAGE, NAV } from "./nav";
 import { Sidebar } from "./sidebar";
 import { Topbar } from "./topbar";
 import { ViewerDrawer } from "./viewer-drawer";
@@ -19,7 +19,6 @@ export function AppShell({ children }: { children: React.ReactNode }) {
   const [menu, setMenu] = useState(false);
   const [cmd, setCmd] = useCommandMenu();
   useEffect(() => setMenu(false), [path]);
-  const cur = NAV.find((n) => path === n.href || path.startsWith(n.href + "/")) || ACCOUNT_PAGE;
   const wide = path.startsWith("/ask") || path.startsWith("/visuals");
   return (
     <TooltipProvider>
@@ -33,7 +32,8 @@ export function AppShell({ children }: { children: React.ReactNode }) {
             </div>
           )}
           <div className="flex min-w-0 flex-1 flex-col">
-            <Topbar title={cur.label} subtitle={cur.subtitle} onMenu={() => setMenu(true)} onSearch={() => setCmd(true)} />
+            <Topbar onMenu={() => setMenu(true)} onSearch={() => setCmd(true)} />
+            <ModelBanner />
             {offline && (
               <div role="alert" className="flex items-center gap-2 border-b border-warning/30 bg-warning-soft px-7 py-2.5 text-sm font-medium text-warning">
                 <AlertTriangle className="h-4 w-4" />Cannot reach the DocMind backend. Start it with <code className="rounded bg-card/60 px-1.5">python run.py</code> — retrying automatically.

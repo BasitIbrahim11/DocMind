@@ -3,11 +3,11 @@ export interface Me { user: User; csrf: string; recovery_codes_left: number }
 
 export interface DocMeta {
   id: string; name: string; status: "processing" | "ready" | "error"; stage: string; progress: number; num_pages: number;
-  size: number; created: string; error: string | null; enriching: boolean;
+  size: number; created: string; error: string | null; enriching: boolean; enrich_pending?: boolean; indexed_seconds?: number;
   stats?: { chunks: number; tables: number; figures: number; text_blocks: number; indexed_pages: number };
 }
-export interface PendingUpload { tmp: string; name: string; size: number; pct: number; error?: string }
-export type DocRow = (DocMeta | (Omit<DocMeta, "status"> & { status: "uploading"; pct: number })) & { id: string };
+export interface PendingUpload { tmp: string; name: string; size: number; pct: number; loaded: number; speed: number; started: number; error?: string }
+export type DocRow = (DocMeta | (Omit<DocMeta, "status"> & { status: "uploading"; pct: number; loaded: number; speed: number })) & { id: string };
 
 export interface Prefs {
   landing: string; doc_view: "grid" | "list"; language: string; theme: "light" | "dark"; show_activity: boolean; remember_selection: boolean;
@@ -25,13 +25,15 @@ export interface Dashboard {
   storage: { used: number; quota: number }; events: ActivityEvent[];
 }
 
+export type ModelState = "ready" | "idle" | "loading" | "downloading" | "missing" | "unreachable" | "not_installed" | "no_gpu" | "disabled" | "error";
 export interface ModelInfo {
-  available: boolean; mode: "local" | "remote"; model: string; vision: boolean;
-  state?: "idle" | "loading" | "ready" | "error"; quantization?: string | null; device?: string | null; error?: string | null;
+  available: boolean; backend: "local" | "ollama"; model: string | null; state: ModelState; detail: string; vision: boolean;
+  quantization: string | null; device: string | null; progress: number | null; error: string | null;
 }
+export interface Gpu { name: string; total_mb: number; used_mb: number; free_mb: number }
 export interface Status {
-  llm: ModelInfo; ocr: string; vector_backend: string; embeddings: string; max_upload_mb: number;
-  vram: { used_mb: number; total_mb: number; process_mb: number; gpu: string | null } | null;
+  llm: ModelInfo; ocr: string; vector_backend: string; max_upload_mb: number; gpu: Gpu | null;
+  embeddings: { model: string; state: "idle" | "loading" | "ready" | "unavailable"; device: string | null; error: string | null };
 }
 
 export interface Source { doc_id: string; doc_name: string; page: number; kind: string; snippet: string; score: number; bbox: number[] | null; side?: "A" | "B" }
@@ -50,14 +52,14 @@ export interface Overview {
 }
 
 export interface FigureAnalysis {
-  method: "vlm" | "basic"; type?: string; title?: string; description?: string; reasoning?: string[]; relevance?: string; anomalies?: string[];
+  method: "vlm" | "basic"; depth?: "quick" | "full"; type?: string; title?: string; description?: string; reasoning?: string[]; relevance?: string; anomalies?: string[];
   trend?: string; key_insights?: string[]; series?: { name: string; points: { label: string; value: number }[] }[]; ocr_text?: string; summary?: string;
 }
 export interface Figure { page: number; index: number; bbox: number[]; caption: string; vector: boolean; analysis: FigureAnalysis | null }
 
 export interface ExtractResult {
   data: Record<string, unknown>; valid: boolean; errors: string[]; method: "llm" | "heuristic"; template: string; reasoning: string[];
-  document_type?: string | null; field_confidence: Record<string, number>; field_pages: Record<string, number>; notes?: string; error?: string;
+  document_type?: string | null; warnings?: string[]; field_confidence: Record<string, number>; field_pages: Record<string, number>; notes?: string; error?: string;
 }
 export interface Template { key: string; label: string; fields: string }
 
@@ -72,12 +74,18 @@ export interface PrivacyResult { items: PrivacyItem[]; total: number; by_kind: R
 export interface SessionInfo { id: string; created_at: number; last_seen: number; ip: string; ua: string; current?: boolean }
 export interface AuditEntry { event: string; ip: string; ts: number }
 
-export interface AdminSettings {
-  llm_base_url: string; llm_model: string; llm_api_key_set: boolean; llm_vision: boolean; llm_disable: boolean; min_evidence: number;
-  max_upload_mb: number; max_image_tokens: number; ocr_engine: string; model: ModelInfo; embeddings: string; data_dir: string;
-  engine: { state: string; model: string; quantization: string | null; device: string | null; error: string | null; supported: boolean;
-    vram: { used_mb: number; total_mb: number; process_mb: number; gpu: string | null }; stats: { requests: number; tokens: number; seconds: number; last_tps: number } };
+export interface OllamaModel { name: string; size_gb: number; family: string | null; params: string | null; quantization: string | null; vision: boolean; thinking: boolean; loaded: boolean; vram_mb: number }
+export interface ModelsOverview {
+  active: "local" | "ollama";
+  state: ModelInfo & { usable: boolean; url?: string; version?: string | null; download?: { bytes: number; total: number | null; progress: number | null } };
+  gpu: Gpu | null;
+  local: { model: string; state: "idle" | "loading" | "ready" | "error" | "downloading" | "missing"; supported: boolean; quantization: string | null; device: string | null; error: string | null;
+    weights: { present: boolean; downloading: boolean; bytes: number; total: number | null; progress: number | null; error: string | null; attempt: number };
+    vram_mb: number; stats: { requests: number; tokens: number; seconds: number; last_tps: number } };
+  ollama: { url: string; reachable: boolean; version: string | null; error: string | null; models: OllamaModel[]; selected: string | null; vram_mb: number; stats: { requests: number; tokens: number; seconds: number; last_tps: number } };
 }
+export interface AdminSettings { llm_vision: boolean; llm_disable: boolean; min_evidence: number; max_upload_mb: number; max_image_tokens: number; ocr_engine: string; embeddings: string; data_dir: string }
+export interface SelfTest { ok: boolean; backend: string; model?: string; answer?: string | null; vision_ok?: boolean; latency_s?: number; tokens_per_s?: number; error?: string | null; state?: string }
 
 export type Verdict = "supported" | "partially_supported" | "contradicted" | "not_found";
 export interface ClaimResult { claim: string; verdict: Verdict; explanation: string; quotes: string[]; method: "ai" | "heuristic"; sources: Source[] }

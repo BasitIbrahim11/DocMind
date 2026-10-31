@@ -48,14 +48,16 @@ export async function postBlob(path: string, body: unknown): Promise<{ blob: Blo
   return { blob: await r.blob(), headers: r.headers };
 }
 
-/** Upload with real-time progress (fetch cannot report upload progress). */
-export const uploadFile = (file: File, onProgress: (fraction: number) => void) =>
+/** Uploads the file as the raw request body (filename in a header) with real progress: fraction and bytes sent. */
+export const uploadFile = (file: File, onProgress: (fraction: number, loaded: number) => void) =>
   new Promise<unknown>((resolve, reject) => {
     const x = new XMLHttpRequest();
     x.open("POST", "/api/documents");
     x.setRequestHeader("X-CSRF-Token", csrfToken);
     x.setRequestHeader("X-Requested-With", "docmind");
-    x.upload.onprogress = (e) => e.lengthComputable && onProgress(e.loaded / e.total);
+    x.setRequestHeader("X-File-Name", encodeURIComponent(file.name));
+    x.setRequestHeader("Content-Type", "application/octet-stream");
+    x.upload.onprogress = (e) => e.lengthComputable && onProgress(e.loaded / e.total, e.loaded);
     x.onload = () => {
       let body: { detail?: unknown } = {};
       try { body = JSON.parse(x.responseText); } catch { /* not JSON */ }
@@ -64,9 +66,7 @@ export const uploadFile = (file: File, onProgress: (fraction: number) => void) =
       else reject(new ApiError(detail(body, x.statusText || "Upload failed"), x.status));
     };
     x.onerror = () => reject(new ApiError("Network error — is the backend running?", 0));
-    const fd = new FormData();
-    fd.append("file", file);
-    x.send(fd);
+    x.send(file);
   });
 
 export const ACCEPT = ".pdf,.png,.jpg,.jpeg,.bmp,.tif,.tiff,.webp,.xps,.epub";

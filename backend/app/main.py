@@ -10,7 +10,7 @@ from fastapi.middleware.cors import CORSMiddleware
 from fastapi.middleware.gzip import GZipMiddleware
 from fastapi.responses import JSONResponse
 
-from . import auth, auth_routes, config, routes_ai, routes_documents, routes_system, settings, store
+from . import auth, auth_routes, config, embeddings, llm, parser, routes_ai, routes_documents, routes_system, settings, store
 from .engine import engine
 
 log = logging.getLogger("docmind")
@@ -21,21 +21,27 @@ auth.end_all_sessions()  # a restart always lands on the sign-in page
 store.recover()
 
 
-def _idle_watchdog():
+def _watchdog():
+    """Every few seconds: free an idle GPU, and run the AI analysis for documents that were indexed while no model was ready."""
+    was_ready = False
     while True:
-        time.sleep(30)
+        time.sleep(5)
         try:
             engine.maybe_unload_idle()
-        except Exception:
-            pass
+            ready = llm.available()
+            if ready and not was_ready:
+                store.resume_enrichment()
+            was_ready = ready
+        except Exception as e:
+            log.warning("watchdog: %s", e)
 
 
 @asynccontextmanager
 async def lifespan(_: FastAPI):
-    if config.PRELOAD and engine.supported() and not config.LLM_BASE_URL:
-        engine.load_async()
-    if config.IDLE_UNLOAD_S:
-        threading.Thread(target=_idle_watchdog, daemon=True, name="engine-idle").start()
+    embeddings.warmup()  # load (or fetch) the embedding model without making uploads wait for it
+    threading.Thread(target=parser.warm_pool, daemon=True, name="parse-pool").start()
+    llm.start_background()  # fetch missing weights / preload, never blocking requests
+    threading.Thread(target=_watchdog, daemon=True, name="watchdog").start()
     yield
 
 

@@ -3,7 +3,8 @@ import { useState } from "react";
 import { AlertTriangle, BadgeCheck, CheckCircle2, CircleHelp, Eye, XCircle } from "lucide-react";
 import { EmptyState } from "@/components/shared/empty-state";
 import { MultiDocSelect } from "@/components/shared/doc-select";
-import { Hero, SectionHead } from "@/components/shared/section";
+import { Page } from "@/components/shared/page";
+import { SectionHead } from "@/components/shared/section";
 import { Badge } from "@/components/ui/badge";
 import { Button } from "@/components/ui/button";
 import { Card, CardContent } from "@/components/ui/card";
@@ -34,10 +35,8 @@ export function Verify() {
     setBusy(false);
   };
   return (
-    <div className="mx-auto max-w-4xl space-y-5">
-      <Hero tag={<><BadgeCheck className="h-3.5 w-3.5" />Evidence-based fact-checking</>} title={<>Is it <span className="text-primary">really in</span> the document?</>}>
-        Paste statements — one per line — and DocMind checks each against your documents. Every verdict comes with exact quotes that are re-checked against the text, so a claim is never &ldquo;supported&rdquo; by words that aren&apos;t there.
-      </Hero>
+    <Page icon={BadgeCheck} tint="green" title="Verify Claims" width="max-w-4xl"
+      description="Paste statements — one per line — and DocMind checks each against your documents. Every verdict carries exact quotes that are re-checked against the text.">
       <Card><CardContent className="space-y-4">
         <SectionHead icon={BadgeCheck} tint="green" title="Claims to verify" description="Up to 12 claims. Use bullets, numbering or plain lines." />
         <MultiDocSelect docs={ready} value={selReady} onChange={setSel} placeholder={ready.length ? "Select the documents to check against…" : "No documents ready yet"} />
@@ -76,6 +75,6 @@ export function Verify() {
           })}
         </>
       )}
-    </div>
+    </Page>
   );
 }

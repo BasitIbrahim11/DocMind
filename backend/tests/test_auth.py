@@ -243,7 +243,7 @@ def test_users_cannot_touch_each_others_documents():
     a, b = new_client(), new_client()
     signup(a, "owner@example.com")
     signup(b, "intruder@example.com")
-    r = a.post("/api/documents", files={"file": ("t.pdf", pdf_bytes(), "application/pdf")})
+    r = a.post("/api/documents", content=pdf_bytes(), headers={"X-File-Name": "t.pdf"})
     assert r.status_code == 200 and "owner" not in r.json(), r.text
     doc = r.json()["id"]
     assert [d["id"] for d in a.get("/api/documents").json()] == [doc]
@@ -271,10 +271,11 @@ def test_settings_are_admin_only():
     assert r.status_code == 200 and r.json()["user"]["role"] == "admin"
     user = new_client()
     signup(user, "plain@example.com")
-    for m, u, body in [("GET", "/api/settings", None), ("PUT", "/api/settings", {"llm_model": "x"}),
-                       ("POST", "/api/settings/test", {"base_url": "http://127.0.0.1:1"})]:
+    for m, u, body in [("GET", "/api/settings", None), ("PUT", "/api/settings", {"min_evidence": 0.3}), ("GET", "/api/models", None),
+                       ("POST", "/api/models/select", {"backend": "local"}), ("POST", "/api/models/load", None),
+                       ("POST", "/api/models/unload", None), ("POST", "/api/models/download", None), ("POST", "/api/models/test", None)]:
         assert user.request(m, u, json=body).status_code == 403, u
-    assert admin.get("/api/settings").status_code == 200
+    assert admin.get("/api/settings").status_code == 200 and admin.get("/api/models").status_code == 200
     assert user.get("/api/status").status_code == 200
 
 
@@ -424,7 +425,7 @@ def test_dashboard_reports_only_the_callers_data_and_enforces_storage_quota():
     a, b = new_client(), new_client()
     signup(a, "dash-a@example.com"), signup(b, "dash-b@example.com")
     assert a.get("/api/dashboard").status_code == 200 and new_client().get("/api/dashboard").status_code == 401
-    doc = a.post("/api/documents", files={"file": ("t.pdf", pdf_bytes(), "application/pdf")}).json()["id"]
+    doc = a.post("/api/documents", content=pdf_bytes(), headers={"X-File-Name": "t.pdf"}).json()["id"]
     d = a.get("/api/dashboard").json()  # the upload is processed before the test client returns
     assert d["total"]["documents"] == 1 and d["types"]["PDF"] == 1 and sum(x["count"] for x in d["page_buckets"]) == 1
     assert d["total"]["pages"] >= 1 and d["storage"]["used"] > 0 and d["week"]["documents"] == 1 and sum(d["series"]["documents"]) == 1
@@ -436,7 +437,7 @@ def test_dashboard_reports_only_the_callers_data_and_enforces_storage_quota():
     old = config.STORAGE_QUOTA_MB
     config.STORAGE_QUOTA_MB = 1  # 1 MB: the next upload no longer fits
     try:
-        assert a.post("/api/documents", files={"file": ("big.pdf", pdf_bytes() + b"0" * 1_100_000, "application/pdf")}).status_code == 413
+        assert a.post("/api/documents", content=pdf_bytes() + b"0" * 1_100_000, headers={"X-File-Name": "big.pdf"}).status_code == 413
     finally:
         config.STORAGE_QUOTA_MB = old
     a.post("/api/ask", json={"question": "What is this?", "doc_ids": [doc]})
@@ -457,7 +458,7 @@ def test_signup_can_be_closed_but_first_account_always_works():
 def test_account_deletion_removes_data():
     c = new_client()
     signup(c, "bye@example.com")
-    doc = c.post("/api/documents", files={"file": ("t.pdf", pdf_bytes(), "application/pdf")}).json()["id"]
+    doc = c.post("/api/documents", content=pdf_bytes(), headers={"X-File-Name": "t.pdf"}).json()["id"]
     assert (Path(DATA) / doc).exists()
     assert c.post("/api/auth/account/delete", json={"password": "wrong wrong wrong"}).status_code == 401
     assert c.post("/api/auth/account/delete", json={"password": PW}).status_code == 200
@@ -545,7 +546,7 @@ def test_user_preferences():
 
     # history off: no activity is recorded
     c.put("/api/prefs", json={"store_history": False}, headers=h)
-    c.post("/api/documents", files={"file": ("h.pdf", pdf_bytes(), "application/pdf")}, headers=h)
+    c.post("/api/documents", content=pdf_bytes(), headers={**h, "X-File-Name": "h.pdf"})
     c.post("/api/ask", json={"question": "anything?", "doc_ids": [c.get("/api/documents").json()[0]["id"]]}, headers=h)
     assert not [e for e in c.get("/api/dashboard").json()["events"] if e["kind"] != "security"]
 
@@ -554,7 +555,7 @@ def test_user_preferences():
     old = docs[0]["id"]
     meta = store.get_meta(old)
     store._write_meta(old, {**meta, "created": "2020-01-01T00:00:00+00:00"})
-    fresh = c.post("/api/documents", files={"file": ("f.pdf", pdf_bytes(), "application/pdf")}, headers=h).json()["id"]
+    fresh = c.post("/api/documents", content=pdf_bytes(), headers={**h, "X-File-Name": "f.pdf"}).json()["id"]
     c.put("/api/prefs", json={"auto_delete_days": 30}, headers=h)
     left = [d["id"] for d in c.get("/api/documents").json()]
     assert old not in left and fresh in left

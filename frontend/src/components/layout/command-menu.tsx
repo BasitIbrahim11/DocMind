@@ -4,7 +4,7 @@ import { useRouter } from "next/navigation";
 import { FileText, MessageSquareText, Search } from "lucide-react";
 import { CommandDialog, CommandEmpty, CommandGroup, CommandInput, CommandItem, CommandList } from "@/components/ui/command";
 import { useWorkspace } from "@/providers/workspace-provider";
-import { NAV } from "./nav";
+import { NAV, UTILITY } from "./nav";
 
 export function useCommandMenu() {
   const [open, setOpen] = useState(false);
@@ -36,7 +36,7 @@ export function CommandMenu({ open, onOpenChange }: { open: boolean; onOpenChang
           </CommandGroup>
         )}
         <CommandGroup heading="Go to">
-          {NAV.filter((n) => n.href !== "/visuals" || prefs.visual_ai).map(({ href, label, icon: Icon }) => (
+          {[...NAV.filter((n) => n.href !== "/visuals" || prefs.visual_ai), UTILITY.settings, UTILITY.account].map(({ href, label, icon: Icon }) => (
             <CommandItem key={href} value={`go ${label}`} onSelect={() => run(() => router.push(href))}><Icon />{label}</CommandItem>
           ))}
         </CommandGroup>

@@ -85,44 +85,54 @@ export function WorkspaceProvider({ children }: { children: React.ReactNode }) {
   const toggle = useCallback((id: string) => setSel((s) => (s.includes(id) ? s.filter((x) => x !== id) : [...s, id])), [setSel]);
 
   // ---- data
-  const refresh = useCallback(async () => {
+  // Documents are polled quickly while something is processing; status (model, GPU) and the dashboard much less often.
+  const refreshDocs = useCallback(async () => {
     try {
       const d = await api<DocMeta[]>("/documents");
       setDocs(d);
       setOffline(false);
       setSel((s) => (s.every((i) => d.some((x) => x.id === i)) ? s : s.filter((i) => d.some((x) => x.id === i)))); // drop deleted documents
     } catch { setOffline(true); }
-    api<Status>("/status").then(setStatus).catch(() => {});
-    api<Dashboard>("/dashboard").then(setDash).catch(() => {});
   }, [setSel]);
+  const refreshStatus = useCallback(() => api<Status>("/status").then(setStatus).catch(() => {}), []);
+  const refreshDash = useCallback(() => api<Dashboard>("/dashboard").then(setDash).catch(() => {}), []);
+  const refresh = useCallback(async () => { await Promise.all([refreshDocs(), refreshStatus(), refreshDash()]); }, [refreshDocs, refreshStatus, refreshDash]);
   useEffect(() => { void refresh(); }, [refresh]);
 
-  const busy = pending.length > 0 || docs.some((d) => d.status === "processing" || d.enriching) || status?.llm.state === "loading";
+  const working = pending.length > 0 || docs.some((d) => d.status === "processing" || d.enriching);
+  const modelBusy = status?.llm.state === "loading" || status?.llm.state === "downloading";
+  const busy = working || status?.llm.state === "loading";
+  const doneKey = docs.map((d) => `${d.id}:${d.status}:${d.enriching ? 1 : 0}`).join();
+  useEffect(() => { void refreshDash(); }, [doneKey, refreshDash]); // statistics change when a document finishes, not on a timer
   useEffect(() => {
     const t = setInterval(() => {
       if (polling.current || document.hidden) return;
       polling.current = true;
-      refresh().finally(() => { polling.current = false; });
-    }, busy ? 1500 : 8000);
+      refreshDocs().finally(() => { polling.current = false; });
+    }, working ? 1000 : 8000);
     return () => clearInterval(t);
-  }, [busy, refresh]);
+  }, [working, refreshDocs]);
+  useEffect(() => {
+    const t = setInterval(() => { if (!document.hidden) void refreshStatus(); }, modelBusy ? 2000 : 6000);
+    return () => clearInterval(t);
+  }, [modelBusy, refreshStatus]);
 
   // ---- actions
   const upload = useCallback(async (files: File[]) => {
-    const items = files.map((f) => ({ f, tmp: "tmp-" + Math.random().toString(36).slice(2), name: f.name, size: f.size, pct: 0 }));
-    setPending((p) => [...p, ...items.map(({ tmp, name, size, pct }) => ({ tmp, name, size, pct }))]);
+    const now = Date.now();
+    const items = files.map((f) => ({ f, tmp: "tmp-" + Math.random().toString(36).slice(2), name: f.name, size: f.size, pct: 0, loaded: 0, speed: 0, started: now }));
+    setPending((p) => [...p, ...items.map(({ tmp, name, size, pct, loaded, speed, started }) => ({ tmp, name, size, pct, loaded, speed, started }))]);
     await Promise.all(items.map(async (it) => {
       try {
-        await uploadFile(it.f, (pct) => setPending((p) => p.map((x) => (x.tmp === it.tmp ? { ...x, pct } : x))));
-        await refresh();
+        await uploadFile(it.f, (pct, loaded) => setPending((p) => p.map((x) => (x.tmp === it.tmp ? { ...x, pct, loaded, speed: loaded / Math.max((Date.now() - it.started) / 1000, 0.05) } : x))));
+        await refreshDocs(); // the server row appears (status "processing") before the upload row is removed: no flicker
         setPending((p) => p.filter((x) => x.tmp !== it.tmp));
       } catch (e) {
-        const message = e instanceof Error ? e.message : "Upload failed";
-        toast.error(`${it.name}: ${message}`);
+        toast.error(`${it.name}: ${e instanceof Error ? e.message : "Upload failed"}`);
         setPending((p) => p.filter((x) => x.tmp !== it.tmp));
       }
     }));
-  }, [refresh]);
+  }, [refreshDocs]);
 
   const remove = useCallback(async (id: string) => {
     await del("/documents/" + id);

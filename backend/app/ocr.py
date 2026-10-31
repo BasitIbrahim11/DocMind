@@ -1,23 +1,29 @@
-"""OCR for scanned pages. RapidOCR (PaddleOCR models on ONNX, CPU) is fast; Qwen3-VL transcribes layout, tables and
-handwriting better. `auto` runs RapidOCR first and hands low-confidence pages to the VLM."""
-from . import config, llm
+"""OCR for scanned pages. RapidOCR (PaddleOCR models on ONNX, CPU) is fast and runs in the parsing workers; Qwen3-VL
+transcribes layout, tables and handwriting better. `auto` runs RapidOCR first and hands low-confidence pages to the model."""
+import os
+import threading
 
-_engine = {"rapid": None, "tried": False}
+from . import config
+
 LOW_CONFIDENCE = 0.80
+# Detector input size. Measured on dense text pages against their real text layers: 960 is as accurate as the 2000 default
+# (similarity 0.954 vs 0.954) and 30-50% faster (recognition still reads full-resolution crops). Larger recogniser batches are slower.
+DETECT_SIDE = int(os.getenv("DOCMIND_OCR_DETECT_SIDE", "960"))
+_local = threading.local()
 
 
-def _rapid(png: bytes) -> tuple[str, float] | None:
-    """Returns (text, mean confidence), or None when RapidOCR isn't installed."""
-    if not _engine["tried"]:
-        _engine["tried"] = True
+def rapid(png: bytes) -> tuple[str, float] | None:
+    """(text, mean confidence) from RapidOCR, or None when it isn't installed. Safe to call from worker processes:
+    imports no model code, and each thread/process builds its own engine (2 ONNX threads: more doesn't make a page faster)."""
+    if not hasattr(_local, "engine"):
         try:
             from rapidocr_onnxruntime import RapidOCR
-            _engine["rapid"] = RapidOCR()
+            _local.engine = RapidOCR(intra_op_num_threads=2, inter_op_num_threads=1, max_side_len=DETECT_SIDE)
         except Exception:
-            pass
-    if not _engine["rapid"]:
+            _local.engine = None
+    if not _local.engine:
         return None
-    res, _ = _engine["rapid"](png)
+    res, _ = _local.engine(png)
     if not res:
         return "", 0.0
     # sort boxes top-to-bottom, left-to-right, group into lines
@@ -35,23 +41,27 @@ def _rapid(png: bytes) -> tuple[str, float] | None:
 
 
 def _vlm(png: bytes) -> str | None:
+    from . import llm
     return llm.chat("Transcribe all text on this page faithfully, in reading order. Render tables as markdown tables. "
                     "Output only the transcription.", images=[png], max_tokens=3000)
 
 
-def ocr_image(png: bytes) -> tuple[str, str]:
-    """Returns (text, engine name)."""
+def finish(png: bytes, first: tuple[str, float] | None) -> tuple[str, str]:
+    """Decides the final transcription given RapidOCR's result (computed earlier in a worker). Returns (text, engine)."""
+    from . import llm
     mode = config.OCR_ENGINE
-    if mode != "vlm":
-        try:
-            r = _rapid(png)
-        except Exception:
-            r = None
-        if r is not None and (mode == "rapidocr" or not llm.available() or (r[0] and r[1] >= LOW_CONFIDENCE)):
-            return r[0].strip(), "rapidocr"
-    else:
-        r = None
+    if mode != "vlm" and first is not None and (mode == "rapidocr" or not llm.vision() or (first[0] and first[1] >= LOW_CONFIDENCE)):
+        return first[0].strip(), "rapidocr"
     t = _vlm(png) if llm.vision() else None
     if t:
         return t.strip(), "vlm"
-    return (r[0].strip(), "rapidocr") if r is not None else ("", "none")
+    return (first[0].strip(), "rapidocr") if first is not None else ("", "none")
+
+
+def ocr_image(png: bytes) -> tuple[str, str]:
+    """Returns (text, engine name)."""
+    try:
+        first = rapid(png) if config.OCR_ENGINE != "vlm" else None
+    except Exception:
+        first = None
+    return finish(png, first)

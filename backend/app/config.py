@@ -4,27 +4,36 @@ from pathlib import Path
 DATA_DIR = Path(os.getenv("DOCMIND_DATA", Path(__file__).resolve().parent.parent / "data"))
 DATA_DIR.mkdir(parents=True, exist_ok=True)
 
-# --- Local vision-language model (Hugging Face transformers) ---
-LLM_DISABLE = os.getenv("DOCMIND_LLM_DISABLE", "0") == "1"  # 1 = never load a model (extractive mode only)
+# --- Inference backend: "local" (Qwen3-VL via Hugging Face transformers) or "ollama" ---
+# Plain HTTP downloads are resumable and far more reliable than the Xet transfer client on many networks.
+os.environ.setdefault("HF_HUB_DISABLE_XET", "1")
+BACKEND = os.getenv("DOCMIND_BACKEND", "local")
+LLM_DISABLE = os.getenv("DOCMIND_LLM_DISABLE", "0") == "1"  # 1 = never use a model (extractive mode only)
+LLM_VISION = os.getenv("DOCMIND_LLM_VISION", "1") == "1"  # send page images to the model
+LLM_TIMEOUT = int(os.getenv("DOCMIND_LLM_TIMEOUT", "300"))  # seconds a single model call may take
+
+# local backend
 MODEL_ID = os.getenv("DOCMIND_MODEL_ID", "Qwen/Qwen3-VL-8B-Instruct")  # hub id or a local folder
 # auto: bf16 when >= 22 GB of VRAM is free, otherwise 4-bit NF4 (about 7 GB, fits 12 GB cards). 4bit | 8bit | none force a mode.
 QUANT = os.getenv("DOCMIND_QUANT", "auto")
 DEVICE = os.getenv("DOCMIND_DEVICE", "auto")  # auto | cuda | cpu
+AUTO_DOWNLOAD = os.getenv("DOCMIND_AUTO_DOWNLOAD", "1") == "1"  # fetch missing weights in the background at startup
+PRELOAD = os.getenv("DOCMIND_PRELOAD", "0") == "1"  # load the model at startup instead of on first use
+IDLE_UNLOAD_S = int(os.getenv("DOCMIND_IDLE_UNLOAD_S", "0"))  # free the GPU after this many idle seconds (0 = keep loaded)
 # Vision token budget per image (one token covers a 32x32 px patch). Lower = less VRAM and faster prefill.
 MAX_IMAGE_TOKENS = int(os.getenv("DOCMIND_MAX_IMAGE_TOKENS", "1024"))
 MAX_IMAGES = int(os.getenv("DOCMIND_MAX_IMAGES", "3"))  # images per request
 MAX_INPUT_TOKENS = int(os.getenv("DOCMIND_MAX_INPUT_TOKENS", "14000"))  # prompts are trimmed beyond this
-PRELOAD = os.getenv("DOCMIND_PRELOAD", "0") == "1"  # load the model at startup instead of on first use
-IDLE_UNLOAD_S = int(os.getenv("DOCMIND_IDLE_UNLOAD_S", "0"))  # free the GPU after this many idle seconds (0 = keep loaded)
 
-# Optional: use any OpenAI-compatible server (vLLM, Ollama, LM Studio, OpenAI...) instead of the local model.
-LLM_BASE_URL = os.getenv("DOCMIND_LLM_BASE_URL", "")
-LLM_MODEL = os.getenv("DOCMIND_LLM_MODEL", "")  # model name sent to the remote server
-LLM_API_KEY = os.getenv("DOCMIND_LLM_API_KEY", "none")
-LLM_VISION = os.getenv("DOCMIND_LLM_VISION", "1") == "1"  # send page images to the model
+# ollama backend
+OLLAMA_URL = os.getenv("DOCMIND_OLLAMA_URL", "http://localhost:11434").rstrip("/")
+OLLAMA_MODEL = os.getenv("DOCMIND_OLLAMA_MODEL", "")  # empty = the first installed vision model
+OLLAMA_KEEP_ALIVE = os.getenv("DOCMIND_OLLAMA_KEEP_ALIVE", "10m")  # how long Ollama keeps the model in VRAM after a request
+OLLAMA_NUM_CTX = int(os.getenv("DOCMIND_OLLAMA_NUM_CTX", "12288"))
 
 # --- Retrieval ---
 EMBED_MODEL = os.getenv("DOCMIND_EMBED_MODEL", "BAAI/bge-small-en-v1.5")  # sentence-transformers id; "hashing" = built-in, no download
+EMBED_DEVICE = os.getenv("DOCMIND_EMBED_DEVICE", "auto")  # auto: GPU when one is present (needs ~0.4 GB), else CPU | cuda | cpu
 RENDER_DPI = int(os.getenv("DOCMIND_RENDER_DPI", "130"))
 OCR_ENGINE = os.getenv("DOCMIND_OCR_ENGINE", "auto")  # auto: RapidOCR, then the VLM for low-confidence pages | rapidocr | vlm
 MAX_UPLOAD_MB = int(os.getenv("DOCMIND_MAX_UPLOAD_MB", "100"))

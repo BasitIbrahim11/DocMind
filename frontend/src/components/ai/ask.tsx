@@ -3,6 +3,7 @@ import { useEffect, useRef, useState } from "react";
 import { useRouter } from "next/navigation";
 import { BarChart3, FileText, MessageSquareText, RefreshCw } from "lucide-react";
 import { Answer, askDocs, AskBar, Thread, UserBubble, useChat } from "@/components/shared/answer";
+import { PageHeader } from "@/components/shared/page";
 import { Button } from "@/components/ui/button";
 import { Art, FeatureCards, SelectCard } from "./ai-shell";
 import type { Msg } from "@/lib/types";
@@ -59,20 +60,22 @@ export function Ask() {
     <div className="flex h-full flex-col">
       <div className="flex-1 overflow-y-auto px-4 py-6 md:px-8">
         {!started ? (
-          <div className="mx-auto max-w-4xl space-y-6">
-            <div className="flex items-center justify-between gap-6">
+          <div className="mx-auto max-w-4xl space-y-5">
+            <PageHeader icon={MessageSquareText} title="Ask & Reason" description="Answers, insights and explanations grounded in your documents — with page-level citations." />
+            <section className="surface flex items-center justify-between gap-6 card-pad">
               <div className="space-y-3">
-                <h1 className="text-[34px] font-extrabold leading-[1.1] tracking-tight md:text-[42px]">Turn your documents<br />into <span className="text-primary">answers.</span></h1>
-                <p className="max-w-lg text-[15px] text-muted-foreground">Select one or more documents from your library and get summaries, insights, or detailed explanations — grounded in the text, tables and charts, with page-level citations.</p>
+                <h2 className="text-[30px] font-extrabold leading-[1.1] tracking-tight md:text-[36px]">Turn your documents<br />into <span className="text-primary">answers.</span></h2>
+                <p className="max-w-lg text-[15px] text-muted-foreground">Select one or more documents and get summaries, insights, or detailed explanations — grounded in the text, tables and charts.</p>
               </div>
-              <Art src="/ask-art.png" className="hidden h-56 shrink-0 lg:block" />
-            </div>
+              <Art src="/ask-art.png" className="hidden h-44 shrink-0 lg:block" />
+            </section>
             <SelectCard docs={ready} value={sel} onChange={change} hint={hint} count subtitle="Choose one or more documents from your library" />
             {ready.length === 0 && <p className="text-center text-sm text-muted-foreground">No documents are ready yet. <button className="font-semibold text-primary hover:underline" onClick={() => router.push("/documents")}>Upload one</button> to get started.</p>}
             <FeatureCards items={FEATURES} onPick={(t) => (sel.length ? void send(PROMPTS[t]) : setHint("Select at least one document first."))} />
           </div>
         ) : (
           <div className="mx-auto max-w-4xl space-y-5">
+            <PageHeader icon={MessageSquareText} title="Ask & Reason" description="Answers, insights and explanations grounded in your documents." />
             <div className="flex flex-wrap items-start gap-3">
               <SelectCard docs={ready} value={sel} onChange={change} hint={hint} count className="min-w-[280px] flex-1 !p-4" />
               <Button variant="secondary" onClick={() => { setMsgs([]); setHint(""); }}><RefreshCw />New conversation</Button>

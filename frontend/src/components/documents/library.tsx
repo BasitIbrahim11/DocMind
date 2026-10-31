@@ -52,7 +52,7 @@ export function DocumentLibrary({ full = false }: { full?: boolean }) {
   const view = prefs.doc_view;
 
   const all = useMemo<DocRow[]>(() => [
-    ...pending.map((p) => ({ id: p.tmp, name: p.name, status: "uploading" as const, pct: p.pct, size: p.size, error: p.error ?? null, num_pages: 0, stage: "", progress: 0, created: "", enriching: false })),
+    ...pending.map((p) => ({ id: p.tmp, name: p.name, status: "uploading" as const, pct: p.pct, loaded: p.loaded, speed: p.speed, size: p.size, error: p.error ?? null, num_pages: 0, stage: "", progress: 0, created: "", enriching: false })),
     ...docs,
   ], [docs, pending]);
   const counts = useMemo(() => all.reduce<Record<string, number>>((c, d) => ({ ...c, [kindOf(d.name)]: (c[kindOf(d.name)] || 0) + 1 }), { all: all.length }), [all]);
@@ -80,9 +80,10 @@ export function DocumentLibrary({ full = false }: { full?: boolean }) {
   return (
     <section className="surface card-pad space-y-4">
       <header className="flex flex-wrap items-center gap-3">
-        <IconTile icon={FolderOpen} className="h-11 w-11" />
-        <div className="min-w-0 flex-1"><h2 className="text-lg font-extrabold tracking-tight">Document library</h2><p className="text-[13px] text-muted-foreground">Upload, manage and analyse your documents. Supported: PDF, PNG, JPG, TIFF (scanned pages).</p></div>
-        <div className="flex flex-wrap items-center gap-2">
+        {/* the Documents page already has its own header card; the dashboard embeds the library with this title */}
+        {!full && <IconTile icon={FolderOpen} className="h-11 w-11" />}
+        {!full && <div className="min-w-0 flex-1"><h2 className="text-lg font-extrabold tracking-tight">Document library</h2><p className="text-[13px] text-muted-foreground">Upload, manage and analyse your documents. Supported: PDF, PNG, JPG, TIFF (scanned pages).</p></div>}
+        <div className={cn("flex flex-wrap items-center gap-2", full && "w-full justify-end")}>
           {full && (
             <>
               <div className="relative"><Search className="pointer-events-none absolute left-3 top-1/2 h-4 w-4 -translate-y-1/2 text-muted-foreground" /><Input value={q} onChange={(e) => setQ(e.target.value)} placeholder="Search documents…" aria-label="Search in documents" className="h-9 w-44 pl-9 sm:w-56" /></div>

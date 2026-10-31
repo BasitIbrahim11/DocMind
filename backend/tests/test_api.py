@@ -14,9 +14,9 @@ def test_pipeline_extracts_text_tables_and_answers_without_a_model(client, doc):
 
 
 def test_upload_rejects_files_whose_content_does_not_match_the_extension(client):
-    assert client.post("/api/documents", files={"file": ("evil.pdf", b"<html>not a pdf</html>", "application/pdf")}).status_code == 400
-    assert client.post("/api/documents", files={"file": ("x.exe", b"MZ", "application/octet-stream")}).status_code == 400
-    assert client.post("/api/documents", files={"file": ("empty.pdf", b"", "application/pdf")}).status_code == 400
+    assert client.post("/api/documents", content=b"<html>not a pdf</html>", headers={"X-File-Name": "evil.pdf"}).status_code == 400
+    assert client.post("/api/documents", content=b"MZ", headers={"X-File-Name": "x.exe"}).status_code == 400
+    assert client.post("/api/documents", content=b"", headers={"X-File-Name": "empty.pdf"}).status_code == 400
 
 
 def test_search_ranks_the_matching_passage_and_respects_scope(client, doc):
@@ -47,7 +47,7 @@ def test_page_images_and_info(client, doc):
 
 def test_compare_aligns_pages_and_finds_changes(client, doc):
     changed = make_pdf([["Acme Corp Annual Report", "Revenue Overview", "Revenue was $120 million in 2022 and $175 million in 2023, showing strong growth."]])
-    b = client.post("/api/documents", files={"file": ("v2.pdf", changed, "application/pdf")}).json()["id"]
+    b = client.post("/api/documents", content=changed, headers={"X-File-Name": "v2.pdf"}).json()["id"]
     res = client.post("/api/compare", json={"a": doc["id"], "b": b}).json()
     assert 0 < res["similarity"] < 1 and res["changed_pages"] >= 1
     page = next(p for p in res["pages"] if p["a_page"] == 1)
@@ -61,9 +61,10 @@ def test_ai_endpoints_are_rate_limited_per_user(client, doc):
     assert client.post("/api/extract", json={"doc_id": doc["id"]}).headers["retry-after"].isdigit()
 
 
-def test_status_reports_model_and_engines(client):
+def test_status_reports_model_gpu_and_retrieval_stack(client):
     s = client.get("/api/status").json()
-    assert s["llm"]["available"] is False and s["vector_backend"] in ("faiss", "numpy") and s["embeddings"] == "hashing"
+    assert s["llm"]["available"] is False and s["llm"]["state"] == "disabled" and s["llm"]["backend"] == "local"
+    assert s["vector_backend"] in ("faiss", "numpy") and s["embeddings"]["state"] == "unavailable" and "gpu" in s
 
 
 def test_unhandled_errors_do_not_leak_details(app, client, monkeypatch):
@@ -81,7 +82,7 @@ def test_security_headers_and_docs_path(client):
 
 
 def test_documents_are_indexed_in_the_background_with_progress(client):
-    r = client.post("/api/documents", files={"file": ("p.pdf", REPORT, "application/pdf")}).json()
+    r = client.post("/api/documents", content=REPORT, headers={"X-File-Name": "p.pdf"}).json()
     assert r["status"] in ("processing", "ready")
     for _ in range(50):
         if client.get(f"/api/documents/{r['id']}").json()["status"] == "ready":
@@ -90,21 +91,30 @@ def test_documents_are_indexed_in_the_background_with_progress(client):
     assert client.get(f"/api/documents/{r['id']}").json()["status"] == "ready"
 
 
-def test_legacy_ollama_endpoint_is_migrated_away_but_other_settings_survive(tmp_path, monkeypatch):
+def test_legacy_ollama_endpoint_becomes_the_ollama_backend_settings(tmp_path, monkeypatch):
     import json
     from app import config, settings
     f = tmp_path / "settings.json"
-    f.write_text(json.dumps({"LLM_BASE_URL": "http://localhost:11434/v1", "LLM_MODEL": "qwen3-vl:4b-instruct", "MAX_UPLOAD_MB": 55}))
+    f.write_text(json.dumps({"LLM_BASE_URL": "http://localhost:11434/v1", "LLM_MODEL": "qwen3-vl:8b", "LLM_API_KEY": "secret", "MAX_UPLOAD_MB": 55}))
     monkeypatch.setattr(settings, "_FILE", f)
-    monkeypatch.setattr(config, "MAX_UPLOAD_MB", 100)
-    monkeypatch.setattr(config, "LLM_BASE_URL", "")
+    for k, v in (("MAX_UPLOAD_MB", 100), ("OLLAMA_URL", "http://x"), ("OLLAMA_MODEL", ""), ("BACKEND", "local")):
+        monkeypatch.setattr(config, k, v)
     settings.load()
-    assert config.LLM_BASE_URL == "" and config.MAX_UPLOAD_MB == 55
-    assert json.loads(f.read_text()) == {"MAX_UPLOAD_MB": 55}
-    assert json.loads((tmp_path / "settings.v1.json").read_text())["LLM_MODEL"] == "qwen3-vl:4b-instruct"  # original kept
-    f.write_text(json.dumps({"LLM_BASE_URL": "https://llm.internal.example/v1"}))
+    assert config.OLLAMA_URL == "http://localhost:11434" and config.OLLAMA_MODEL == "qwen3-vl:8b" and config.MAX_UPLOAD_MB == 55
+    assert config.BACKEND == "local"  # migrating never switches the active backend
+    assert json.loads(f.read_text()) == {"MAX_UPLOAD_MB": 55, "OLLAMA_URL": "http://localhost:11434", "OLLAMA_MODEL": "qwen3-vl:8b"}
+    assert json.loads((tmp_path / "settings.v1.json").read_text())["LLM_API_KEY"] == "secret"  # original (with its key) kept, private
+    assert oct((tmp_path / "settings.v1.json").stat().st_mode)[-3:] == "600"
+
+
+def test_unsupported_generic_endpoints_are_dropped_but_backed_up(tmp_path, monkeypatch):
+    import json
+    from app import settings
+    f = tmp_path / "settings.json"
+    f.write_text(json.dumps({"LLM_BASE_URL": "https://llm.internal.example/v1", "MIN_EVIDENCE": 0.3}))
+    monkeypatch.setattr(settings, "_FILE", f)
     settings.load()
-    assert config.LLM_BASE_URL == "https://llm.internal.example/v1"  # a deliberately configured server is respected
+    assert json.loads(f.read_text()) == {"MIN_EVIDENCE": 0.3} and (tmp_path / "settings.v1.json").exists()
 
 
 def test_every_landing_page_offered_in_settings_is_accepted(client):

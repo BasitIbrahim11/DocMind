@@ -1,6 +1,7 @@
 "use client";
 import { useEffect, useRef, useState } from "react";
 import { AlertTriangle, Calendar, Clock, Eye, EyeOff, Laptop, Lock, Pencil, ShieldCheck, Smartphone, Trash2, User as UserIcon } from "lucide-react";
+import { Page } from "@/components/shared/page";
 import { SectionHead } from "@/components/shared/section";
 import { Badge } from "@/components/ui/badge";
 import { Button } from "@/components/ui/button";
@@ -240,13 +241,15 @@ export function Account() {
   useEffect(() => { void loadSessions(); void loadActivity(); }, []);
   const jump = (id: string) => { if (id === "ac-dev") setManage((n) => n + 1); document.getElementById(id)?.scrollIntoView({ behavior: "smooth", block: "center" }); };
   return (
-    <div ref={root} className="mx-auto max-w-6xl space-y-5">
+    <Page icon={UserIcon} title="Account" description="Your profile, password, two-factor authentication and signed-in devices." width="max-w-6xl">
+      <div ref={root} className="space-y-5">
       <div className="grid items-start gap-5 xl:grid-cols-[1.1fr_1fr]">
         <Profile user={user!} onChanged={reload} />
         <Security user={user!} recoveryLeft={recoveryLeft} sessions={sessions} activity={activity} jump={jump} onPasswordChanged={() => { void loadActivity(); void loadSessions(); }} />
       </div>
       <div className="grid items-start gap-5 xl:grid-cols-2"><Devices sessions={sessions} reload={loadSessions} openSignal={manage} /><Activity activity={activity} /></div>
       <div className="grid items-start gap-5 xl:grid-cols-2"><TwoFactor user={user!} recoveryLeft={recoveryLeft} onChanged={() => { void reload(); void loadActivity(); }} /><Danger user={user!} onDeleted={endSession} /></div>
-    </div>
+      </div>
+    </Page>
   );
 }

@@ -22,6 +22,15 @@ Reply as JSON with keys:
 "trend" (overall pattern, peaks, drops), "key_insights": [str, ...], "anomalies": [str, ...], "relevance": str (why this figure matters in the document)."""
 
 
+QUICK_PROMPT = """Describe this figure from a document (caption: "{caption}"). Context from the page:
+{context}
+
+Numbers printed on the chart (value labels, the "Chart labels" in the context) are authoritative - copy them exactly.
+Reply as JSON with keys: "type" (bar chart | line chart | pie chart | scatter | table image | diagram | screenshot | photo | map | other),
+"title", "description" (max 2 sentences), "series": [{{"name": str, "points": [{{"label": str, "value": number}}]}}] (only if values are readable, else []),
+"trend" (one short sentence or null)."""
+
+
 def _dir(doc_id):
     return config.DATA_DIR / doc_id
 
@@ -87,7 +96,9 @@ def cached(doc_id: str, page: int, idx: int) -> dict | None:
     return json.loads(f.read_text()) if f.exists() else None
 
 
-def analyze(doc_id: str, source: str, fig: dict, force: bool = False) -> dict:
+def analyze(doc_id: str, source: str, fig: dict, force: bool = False, depth: str = "full") -> dict:
+    """depth "quick" is a short description + values (about 4x faster, used while indexing); "full" adds step-by-step
+    reasoning, insights and anomalies (used when the user asks for it). A cached analysis is reused unless `force`."""
     if not force:
         c = cached(doc_id, fig["page"], fig["index"])
         if c and (c["method"] == "vlm" or not llm.available()):
@@ -97,10 +108,11 @@ def analyze(doc_id: str, source: str, fig: dict, force: bool = False) -> dict:
     if llm.available():
         from . import store
         ctx = store.page_text(doc_id, fig["page"])[:1800]
-        data = llm.chat_json(PROMPT.format(caption=fig["caption"][:200], context=ctx), images=[png], max_tokens=1800)
+        prompt, budget = (QUICK_PROMPT, 500) if depth == "quick" else (PROMPT, 1800)
+        data = llm.chat_json(prompt.format(caption=fig["caption"][:200], context=ctx), images=[png], max_tokens=budget)
         if data:
             res.update(data)
-            res["method"] = "vlm"
+            res.update(method="vlm", depth=depth)
     if res["method"] == "basic":
         text, _ = ocr.ocr_image(png)
         res["ocr_text"] = text
@@ -113,17 +125,20 @@ def analyze(doc_id: str, source: str, fig: dict, force: bool = False) -> dict:
     return res
 
 
-def enrich_chunks(doc_id: str, source: str, chunks: list[dict], limit: int = 40) -> None:
-    """Replace figure chunk text with the visual analysis so charts become searchable."""
-    n = 0
-    for c in chunks:
-        if c["kind"] != "figure" or n >= limit:
-            continue
-        n += 1
+def enrich_chunks(doc_id: str, source: str, chunks: list[dict], limit: int = 8, progress=None) -> None:
+    """Replaces the text of the largest figure chunks with a quick visual analysis so charts become searchable.
+    The rest keep their captions and are analysed in full when the user opens them (Visual Intelligence)."""
+    def area(c):
+        b = c["bbox"] or [0, 0, 0, 0]
+        return (b[2] - b[0]) * (b[3] - b[1])
+    figs = sorted((c for c in chunks if c["kind"] == "figure" and area(c) > 60 * 60), key=area, reverse=True)[:limit]
+    for n, c in enumerate(figs, 1):
+        if progress:
+            progress(n, len(figs))
         try:
             res = analyze(doc_id, source, {"page": c["page"], "index": c.get("fig_idx", 0), "bbox": c["bbox"],
                                            "caption": c["text"] if not c["text"].startswith("[Figure") else "",
-                                           "vector": False})
+                                           "vector": False}, depth="quick")
             if res.get("summary"):
                 c["text"] = res["summary"]
         except Exception:

@@ -13,7 +13,8 @@ import type { Prefs } from "@/lib/types";
 import { cn } from "@/lib/utils";
 import { useSession } from "@/providers/session-provider";
 import { useWorkspace } from "@/providers/workspace-provider";
-import { ModelPanel } from "./model-panel";
+import { Page } from "@/components/shared/page";
+import { ModelPanel, ProcessingPanel } from "./model-panel";
 
 const LANDING = [["dashboard", "Dashboard"], ["documents", "Documents"], ["search", "Search"], ["insights", "Insights"], ["ask", "Ask & Reason"], ["visuals", "Visual Intelligence"], ["extract", "Extract"], ["compare", "Compare"], ["verify", "Verify Claims"], ["timeline", "Timeline"], ["privacy", "Privacy Scan"]] as const;
 const CITE = [["inline", "Inline page references"], ["footnote", "Footnotes"], ["hidden", "Hidden"]] as const;
@@ -61,7 +62,7 @@ export function Settings() {
   const reset = async () => { if (await confirm({ title: "Reset all preferences?", description: "Every setting goes back to its default.", confirmLabel: "Reset" })) void commit({ ...DEFAULT_PREFS }); };
 
   return (
-    <div className="mx-auto max-w-6xl space-y-5">
+    <Page icon={SettingsIcon} title="Settings" description="Personalize DocMind — and, for administrators, manage the AI model and the GPU." width="max-w-6xl">
       <div className="grid items-start gap-5 xl:grid-cols-2">
         <div className="space-y-5">
           <Card><CardContent className="divide-y">
@@ -116,7 +117,7 @@ export function Settings() {
           <label key={k} className="flex cursor-pointer items-start gap-3 rounded-xl border p-4 transition-colors hover:border-primary/40"><Checkbox className="mt-0.5" checked={d[k] as boolean} onCheckedChange={(v) => void set(k)((v === true) as Prefs[typeof k])} /><span><b className="block text-sm">{t}</b><small className="text-[13px] text-muted-foreground">{sub}</small></span></label>))}</div>
       </CardContent></Card>
 
-      {user?.role === "admin" && <ModelPanel />}
-    </div>
+      {user?.role === "admin" && <><ModelPanel /><ProcessingPanel /></>}
+    </Page>
   );
 }

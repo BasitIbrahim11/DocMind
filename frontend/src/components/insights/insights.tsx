@@ -5,7 +5,8 @@ import { AlertTriangle, ArrowRight, BarChart3, Download, FileText, Image as Imag
 import { toast } from "sonner";
 import { DocSelect } from "@/components/shared/doc-select";
 import { EmptyState, Skeleton, Spinner } from "@/components/shared/empty-state";
-import { Hero, IconTile, SectionHead, StatCard } from "@/components/shared/section";
+import { Page } from "@/components/shared/page";
+import { IconTile, SectionHead, StatCard } from "@/components/shared/section";
 import { Reasoning } from "@/components/shared/answer";
 import { Badge } from "@/components/ui/badge";
 import { Button } from "@/components/ui/button";
@@ -41,7 +42,7 @@ function Placeholder() {
 }
 
 export function Insights() {
-  const { ready, prefs, openViewer, askQuestion, sel } = useWorkspace();
+  const { ready, prefs, openViewer, askQuestion, sel, status } = useWorkspace();
   const router = useRouter();
   const [target, setTarget] = useState(() => (sel.length === 1 ? sel[0] : ""));
   const [ov, setOv] = useState<(Overview & { error?: string }) | null>(null);
@@ -77,20 +78,18 @@ export function Insights() {
     </div>
   );
 
+  const header = { icon: Sparkles, title: "Insights", description: "AI-generated summary, key metrics, risks, recommendations and a structured outline for one document." } as const;
   if (!doc) return (
-    <div className="space-y-5">
-      <Hero tag={<><FileText className="h-3.5 w-3.5" />Analyse your document</>} title={<>Turn documents into<br />meaningful <span className="text-primary">insights</span></>}>
-        Select a document from your library to view AI-generated summaries, key metrics, risks, recommendations, charts and a structured outline.
-      </Hero>
-      <Card><CardContent className="space-y-3"><SectionHead icon={FileText} title="Select document" />{picker}</CardContent></Card>
+    <Page {...header}>
+      <Card><CardContent className="space-y-3"><SectionHead icon={FileText} title="Select document" description="Pick a document from your library to analyse." />{picker}</CardContent></Card>
       <Placeholder />
-    </div>
+    </Page>
   );
 
   const metrics = arr(ov?.key_metrics).filter((m) => m && typeof m === "object");
   const ai = ov?.summary_method === "ai";
   return (
-    <div className="space-y-5">
+    <Page {...header}>
       <Card><CardContent className="py-4">{picker}</CardContent></Card>
       {!ov ? <Spinner label="Analysing document" /> : ov.error ? <EmptyState title="Not available" text={ov.error} /> : (
         <>
@@ -114,7 +113,7 @@ export function Insights() {
             {enriching && prefs.ai_summaries && <div className="flex items-center gap-2 rounded-lg bg-primary-soft px-3.5 py-2.5 text-sm text-primary"><RefreshCw className="h-4 w-4 animate-spin" />The AI is still analysing this document — this page updates by itself when it&apos;s done.</div>}
             {!ai && !enriching && (
               <div className="flex flex-wrap items-center gap-3 rounded-lg bg-warning-soft px-3.5 py-2.5 text-sm text-warning"><AlertTriangle className="h-4 w-4" />
-                <span className="flex-1">{prefs.ai_summaries ? "The vision-language model isn't available, so this is an extractive summary. Check the model status in Settings." : "AI-generated summaries are turned off in Settings."}</span>
+                <span className="flex-1">{!prefs.ai_summaries ? "AI-generated summaries are turned off in Settings." : doc?.enrich_pending ? `This is an extractive summary for now. The AI summary appears automatically once the model is available${status?.llm.detail ? ` (${status.llm.detail.replace(/\.$/, "")})` : ""}.` : "The model couldn't produce an AI summary, so this is an extractive one. Re-analyse to try again."}</span>
                 <Button variant="secondary" size="sm" onClick={() => router.push("/settings")}>Open Settings<ArrowRight /></Button></div>
             )}
           </CardContent></Card>
@@ -173,6 +172,6 @@ export function Insights() {
           </div>
         </>
       )}
-    </div>
+    </Page>
   );
 }

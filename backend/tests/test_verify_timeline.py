@@ -16,7 +16,7 @@ HISTORY = make_pdf([
 
 @pytest.fixture()
 def hist(client):
-    r = client.post("/api/documents", files={"file": ("history.pdf", HISTORY, "application/pdf")})
+    r = client.post("/api/documents", content=HISTORY, headers={"X-File-Name": "history.pdf"})
     return client.get(f"/api/documents/{r.json()['id']}").json()
 
 

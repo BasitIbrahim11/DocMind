@@ -3,7 +3,8 @@ import { useEffect, useMemo, useState } from "react";
 import { Braces, Building2, Calendar, Check, Coins, Copy, Database, DollarSign, Download, FileText, Hash, Minus, Percent, Plus, RefreshCw, ShieldCheck, Sparkles, Table2 } from "lucide-react";
 import { toast } from "sonner";
 import { DocSelect } from "@/components/shared/doc-select";
-import { Hero, IconTile, SectionHead, StatCard } from "@/components/shared/section";
+import { Page, SectionCard } from "@/components/shared/page";
+import { IconTile, SectionHead, StatCard } from "@/components/shared/section";
 import { Reasoning, Thread, askDocs, useChat } from "@/components/shared/answer";
 import { Badge } from "@/components/ui/badge";
 import { Button } from "@/components/ui/button";
@@ -107,21 +108,20 @@ export function Extract() {
   };
 
   return (
-    <div className="space-y-5">
-      <Hero tag={<><Sparkles className="h-3.5 w-3.5" />AI-powered extraction</>} title="Turn documents into structured data">
-        Extract key information from invoices, receipts, contracts, résumés and scanned forms into validated JSON — with arithmetic checks, per-field confidence and one-click export.
-        <div className="mt-5 flex max-w-2xl flex-col gap-3">
-          <DocSelect docs={ready} value={doc ? target : ""} onChange={setTarget} className="bg-card" />
+    <Page icon={Braces} tint="green" title="Extract" description="Turn invoices, receipts, contracts, résumés and scanned forms into validated JSON — with arithmetic checks, per-field confidence and one-click export.">
+      <SectionCard icon={Sparkles} title="What to extract" description="Choose a document and a schema.">
+        <div className="flex max-w-3xl flex-col gap-3">
+          <DocSelect docs={ready} value={doc ? target : ""} onChange={setTarget} />
           <div className="flex flex-wrap gap-1.5" role="group" aria-label="What to extract">
             {[...templates.map((t): [string, string] => [t.key, t.label]), ["auto", "Auto-detect"], ["custom", "Custom fields"]].map(([k, l]) => (
               <button key={k} onClick={() => pickMode(k)} className={cn("rounded-full border px-3.5 py-1.5 text-[13px] font-semibold transition-colors", mode === k ? "border-primary bg-primary text-primary-foreground" : "bg-card text-muted-foreground hover:border-primary/50")}>{l}</button>
             ))}
           </div>
           {mode === "custom" && (
-            <div className="flex gap-2"><Input className="bg-card" placeholder="patient_name, policy_number, … (comma separated)" value={custom} onChange={(e) => setCustom(e.target.value)} onKeyDown={(e) => e.key === "Enter" && run()} /><Button disabled={!doc || !customOk || busy} onClick={() => run()}>Extract</Button></div>
+            <div className="flex gap-2"><Input placeholder="patient_name, policy_number, … (comma separated)" value={custom} onChange={(e) => setCustom(e.target.value)} onKeyDown={(e) => e.key === "Enter" && run()} /><Button disabled={!doc || !customOk || busy} onClick={() => run()}>Extract</Button></div>
           )}
         </div>
-      </Hero>
+      </SectionCard>
 
       <div className="grid gap-4 sm:grid-cols-2 xl:grid-cols-4">
         <StatCard icon={Database} tint="primary" label="Fields extracted" value={data ? rows.length : "–"} hint="From this document" />
@@ -152,7 +152,8 @@ export function Extract() {
           {res?.error && <p className="text-sm font-medium text-destructive">{res.error}</p>}
           {data ? (
             <>
-              {(!!res?.errors?.length || res?.notes) && <div className="rounded-lg bg-warning-soft px-3.5 py-2.5 text-[13px] font-medium text-warning">{res?.errors?.length ? res.errors.join(" · ") : res?.notes}</div>}
+              {(!!res?.errors?.length || res?.notes) && <div role="alert" className="rounded-lg bg-warning-soft px-3.5 py-2.5 text-[13px] font-medium text-warning">{res?.errors?.length ? res.errors.join(" · ") : res?.notes}</div>}
+              {!!res?.warnings?.length && <div className="rounded-lg bg-muted px-3.5 py-2.5 text-[13px] text-muted-foreground"><b className="text-foreground">Model notes:</b> {res.warnings.join(" · ")}</div>}
               {res?.valid && res.method === "llm" && <Badge variant="success"><Check className="h-3 w-3" />All validation checks passed</Badge>}
               {rows.length === 0 ? <p className="text-sm text-muted-foreground">No fields could be extracted from this document.</p> : (
                 <ul className="divide-y">{shown.map(([k, v]) => {
@@ -173,6 +174,6 @@ export function Extract() {
           ) : <ul className="space-y-3" aria-hidden>{Array.from({ length: 8 }, (_, n) => <li key={n} className="flex items-center gap-3"><div className="skeleton h-8 w-8" /><div className="skeleton h-3 w-28" /><div className="skeleton ml-auto h-3 w-32" /></li>)}</ul>}
         </CardContent></Card>
       </div>
-    </div>
+    </Page>
   );
 }

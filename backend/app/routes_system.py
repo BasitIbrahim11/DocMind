@@ -1,32 +1,31 @@
 """Health, status, preferences, dashboard statistics and the administrator's model controls."""
 import importlib.util
+import threading
 from datetime import datetime, timedelta, timezone
 
-from fastapi import APIRouter, Depends
-from pydantic import BaseModel
+from fastapi import APIRouter, Depends, HTTPException
+from pydantic import BaseModel, Field
 
-from . import auth, config, embeddings, llm, prefs, settings, store
+from . import auth, config, downloader, embeddings, gpu, llm, prefs, settings, store
 from .auth_routes import admin_user, current_user
-from .engine import engine
+from .errors import ModelUnavailable
 
 router = APIRouter(prefix="/api")
 
 
 class SettingsReq(BaseModel):
-    llm_base_url: str | None = None
-    llm_model: str | None = None
-    llm_api_key: str | None = None
     llm_vision: bool | None = None
     llm_disable: bool | None = None
     min_evidence: float | None = None
-    max_upload_mb: int | None = None
-    max_image_tokens: int | None = None
+    max_upload_mb: int | None = Field(None, ge=1, le=2000)
+    max_image_tokens: int | None = Field(None, ge=256, le=2048)
     ocr_engine: str | None = None
 
 
-class TestReq(BaseModel):
-    base_url: str = ""
-    api_key: str | None = None
+class SelectReq(BaseModel):
+    backend: str = Field(pattern="^(local|ollama)$")
+    ollama_model: str | None = Field(None, max_length=200)
+    ollama_url: str | None = Field(None, max_length=300, pattern=r"^https?://")
 
 
 def _has(mod: str) -> bool:
@@ -40,10 +39,10 @@ def health():
 
 @router.get("/status")
 def status(_: dict = Depends(current_user)):
+    """Cheap status for the whole UI (polled): model state from real checks, GPU memory, retrieval stack."""
     ocr = "rapidocr" if _has("rapidocr_onnxruntime") else ("vlm" if llm.vision() else "none")
     return {"llm": llm.info(), "ocr": ocr, "vector_backend": "faiss" if _has("faiss") else "numpy",
-            "embeddings": embeddings.signature(), "max_upload_mb": config.MAX_UPLOAD_MB,
-            "vram": engine.vram() if engine.state == "ready" else None}
+            "embeddings": embeddings.status(), "max_upload_mb": config.MAX_UPLOAD_MB, "gpu": gpu.info()}
 
 
 @router.get("/prefs")
@@ -68,22 +67,55 @@ def put_settings(req: SettingsReq, _: dict = Depends(admin_user)):
     return settings.save(req.model_dump())
 
 
-@router.post("/settings/test")
-def test_settings(req: TestReq, _: dict = Depends(admin_user)):
-    return settings.test(req.base_url, req.api_key)
+@router.get("/models")
+def models(_: dict = Depends(admin_user)):
+    """Both backends, their real health, GPU memory and who is using it."""
+    return llm.overview()
 
 
-@router.post("/engine/load")
-def engine_load(_: dict = Depends(admin_user)):
-    """Starts loading the local model in the background; poll /api/settings for progress."""
-    engine.load_async()
-    return engine.info()
+@router.post("/models/select")
+def select_model(req: SelectReq, _: dict = Depends(admin_user)):
+    """Switches the active backend (and the Ollama model). The target is validated first; the other backend's GPU memory is freed."""
+    try:
+        llm.select(req.backend, req.ollama_model, req.ollama_url)
+    except ModelUnavailable as e:
+        raise HTTPException(409, str(e))
+    settings.persist({"BACKEND": config.BACKEND, "OLLAMA_URL": config.OLLAMA_URL, "OLLAMA_MODEL": config.OLLAMA_MODEL})
+    return llm.overview()
 
 
-@router.post("/engine/unload")
-def engine_unload(_: dict = Depends(admin_user)):
-    engine.unload()
-    return engine.info()
+def _background(fn):
+    def run():
+        try:
+            fn()
+        except Exception as e:
+            print(f"[models] {type(e).__name__}: {e}", flush=True)
+    threading.Thread(target=run, daemon=True, name="model-admin").start()
+
+
+@router.post("/models/load")
+def load_model(_: dict = Depends(admin_user)):
+    """Loads the active model into GPU memory in the background; poll /api/models for progress."""
+    _background(llm.load)
+    return {"started": True}
+
+
+@router.post("/models/unload")
+def unload_model(_: dict = Depends(admin_user)):
+    llm.unload()
+    return llm.overview()
+
+
+@router.post("/models/download")
+def download_model(_: dict = Depends(admin_user)):
+    """Starts (or resumes) the local model's weight download."""
+    return {"started": downloader.start(config.MODEL_ID), **downloader.status(config.MODEL_ID)}
+
+
+@router.post("/models/test")
+def test_model(_: dict = Depends(admin_user)):
+    """A real inference: the active model must read a word rendered in an image. Reports latency and tokens/s."""
+    return llm.self_test()
 
 
 # ------------------------------------------------------------------ dashboard

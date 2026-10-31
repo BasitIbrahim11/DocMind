@@ -87,7 +87,7 @@ def test_figure_analysis_and_questions(client, fake_model):
     for i, h in enumerate([40, 60, 90, 120, 150]):
         p.draw_rect(pymupdf.Rect(100 + i * 50, 300 - h, 130 + i * 50, 300), fill=(0.2, 0.4, 0.9))
     p.draw_line((90, 300), (370, 300)); p.insert_text((72, 340), "Figure 1: Revenue grew every year.", fontsize=9)
-    r = client.post("/api/documents", files={"file": ("chart.pdf", d.tobytes(), "application/pdf")}).json()
+    r = client.post("/api/documents", content=d.tobytes(), headers={"X-File-Name": "chart.pdf"}).json()
     figs = client.get(f"/api/documents/{r['id']}/visuals").json()
     assert len(figs) == 1 and figs[0]["page"] == 1
     a = client.post(f"/api/documents/{r['id']}/visuals/1/0/analyze").json()
@@ -121,3 +121,23 @@ def test_figure_crop_includes_value_labels_printed_outside_the_drawing(tmp_path)
     png = visual.crop_png("cropdoc", "s.pdf", 1, [100, 150, 230, 300], dpi=72)
     tight = pymupdf.open(config.DATA_DIR / "cropdoc" / "s.pdf")[0].get_pixmap(dpi=72, clip=pymupdf.Rect(94, 144, 236, 306))
     assert pymupdf.Pixmap(png).height > tight.height  # the crop grew upward to take the label in
+
+
+def test_model_remarks_are_warnings_and_never_make_an_extraction_invalid(client, doc, fake_model, monkeypatch):
+    base = llm.chat
+
+    def chat(prompt, *a, **k):
+        out = base(prompt, *a, **k)
+        if "Extract invoice data" in prompt:
+            d = json.loads(out)
+            d["issues"] = ["Document is marked as a sample.", "No contact details provided."]
+            return json.dumps(d)
+        return out
+    monkeypatch.setattr(llm, "chat", chat)
+    r = client.post("/api/extract", json={"doc_id": doc["id"], "pages": [2]}).json()
+    assert r["valid"] is True and r["errors"] == [] and r["warnings"] == ["Document is marked as a sample.", "No contact details provided."]
+    bad = json.loads(base("Extract invoice data"))
+    bad["data"]["total_amount"] = "$999.00"  # arithmetic is still checked deterministically
+    monkeypatch.setattr(llm, "chat", lambda *a, **k: json.dumps(bad))
+    r = client.post("/api/extract", json={"doc_id": doc["id"], "pages": [2]}).json()
+    assert r["valid"] is False and r["errors"] == ["subtotal + tax does not equal total_amount"]

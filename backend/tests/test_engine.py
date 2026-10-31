@@ -8,7 +8,8 @@ import pytest
 import torch
 from PIL import Image
 
-from app import config, engine as eng, llm
+from app import config, engine as eng, gpu, images, llm
+from app.errors import ModelUnavailable
 
 
 def test_interactive_requests_overtake_queued_background_work():
@@ -42,10 +43,10 @@ def test_trim_keeps_the_question_and_output_format_at_the_end():
 
 def test_images_are_downscaled_to_the_visual_token_budget():
     buf = io.BytesIO(); Image.new("RGB", (4000, 3000), "white").save(buf, "PNG")
-    im = eng.Engine._fit_image(buf.getvalue(), 1024)
+    im = images.fit(buf.getvalue(), 1024)
     assert im.size[0] * im.size[1] <= 1024 * 32 * 32 and abs(im.size[0] / im.size[1] - 4 / 3) < 0.02
     small = io.BytesIO(); Image.new("RGB", (300, 200), "white").save(small, "PNG")
-    assert eng.Engine._fit_image(small.getvalue(), 1024).size == (300, 200)  # never upscaled
+    assert images.fit(small.getvalue(), 1024).size == (300, 200)  # never upscaled
 
 
 class _FakeProcessor:
@@ -90,7 +91,7 @@ def test_json_mode_prefills_the_opening_brace_and_restores_it():
 def test_cuda_oom_is_retried_with_a_smaller_image_budget():
     e = _ready_engine(_FakeModel(fail_first=True))
     buf = io.BytesIO(); Image.new("RGB", (800, 800), "white").save(buf, "PNG")
-    assert e.generate("describe", images=[buf.getvalue()], json_mode=True).startswith("{")
+    assert e.generate("describe", imgs=[buf.getvalue()], json_mode=True).startswith("{")
     assert e.model.calls == 2
 
 
@@ -116,5 +117,54 @@ def test_chat_json_retries_once_on_malformed_output(monkeypatch):
 def test_quantization_is_chosen_from_free_vram(monkeypatch, free_gb, expected):
     e = eng.Engine()
     monkeypatch.setattr(config, "QUANT", "auto")
-    monkeypatch.setattr(e, "_t", lambda: types.SimpleNamespace(cuda=types.SimpleNamespace(mem_get_info=lambda: (free_gb * 1024 ** 3, 48 * 1024 ** 3))))
+    monkeypatch.setattr(gpu, "info", lambda max_age=1.0: {"name": "X", "total_mb": 49152, "used_mb": 0, "free_mb": free_gb * 1024})
     assert e._choose_quant("cuda") == expected and e._choose_quant("cpu") == "none"
+
+
+def test_engine_never_downloads_or_blocks_when_weights_are_missing(monkeypatch):
+    e = eng.Engine()
+    monkeypatch.setattr(config, "LLM_DISABLE", False)
+    monkeypatch.setattr(e, "weights", lambda: {"present": False, "downloading": True, "bytes": 5, "total": 10, "progress": 0.5, "error": None})
+    with pytest.raises(ModelUnavailable) as ex:
+        e.generate("hi")
+    assert ex.value.state == "downloading" and e.info()["state"] == "downloading" and e.state == "idle"
+    monkeypatch.setattr(e, "weights", lambda: {"present": False, "downloading": False, "bytes": 0, "total": None, "progress": None, "error": None})
+    with pytest.raises(ModelUnavailable) as ex:
+        e.load()
+    assert ex.value.state == "missing"
+
+
+def test_loading_refuses_when_the_gpu_does_not_have_enough_free_memory(monkeypatch):
+    """e.g. Ollama (or another app) is holding the VRAM: fail fast with the numbers instead of crashing mid-load."""
+    e = eng.Engine()
+    monkeypatch.setattr(config, "LLM_DISABLE", False)
+    monkeypatch.setattr(config, "QUANT", "4bit")
+    monkeypatch.setattr(config, "DEVICE", "cuda")
+    monkeypatch.setattr(e, "weights", lambda: {"present": True, "downloading": False, "bytes": 1, "total": 1, "progress": 1.0, "error": None})
+    monkeypatch.setattr(gpu, "info", lambda max_age=1.0: {"name": "X", "total_mb": 12288, "used_mb": 9000, "free_mb": 3000})
+    with pytest.raises(ModelUnavailable) as ex:
+        e.load()
+    assert ex.value.state == "no_vram" and "2.9 GB" in str(ex.value) and "7.4 GB" in str(ex.value)
+    assert e.state == "idle"  # nothing was half-loaded
+
+
+def test_a_call_queued_behind_an_unload_fails_cleanly_instead_of_crashing():
+    """Regression: switching backends unloads the model while background calls wait at the gate; they used to hit a None processor."""
+    import threading
+    e = _ready_engine(_FakeModel())
+    result = {}
+
+    def late_caller():
+        try:
+            e.generate("hi")
+        except Exception as ex:  # noqa
+            result["err"] = ex
+
+    with e._gate.hold(interactive=True):  # a generation / unload is in progress
+        t = threading.Thread(target=late_caller)
+        t.start()
+        time.sleep(0.15)  # the caller already passed its readiness check and is waiting at the gate
+        e.model = e.processor = None
+        e.state = "idle"
+    t.join(3)
+    assert isinstance(result.get("err"), ModelUnavailable) and result["err"].state == "idle"

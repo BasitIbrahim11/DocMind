@@ -1,7 +1,7 @@
 "use client";
 import { useState } from "react";
 import Link from "next/link";
-import { ArrowRight, ArrowUpRight, BadgeCheck, CalendarClock, BarChart3, Braces, FileText, Image as ImageIcon, MessageSquareText, ShieldCheck, Sparkles, Table2, ArrowLeftRight, Search, AlertCircle, Scale } from "lucide-react";
+import { ArrowRight, ArrowUpRight, LayoutDashboard, BadgeCheck, CalendarClock, BarChart3, Braces, FileText, Image as ImageIcon, MessageSquareText, ShieldCheck, Sparkles, Table2, ArrowLeftRight, Search, AlertCircle, Scale } from "lucide-react";
 import { DocumentLibrary } from "@/components/documents/library";
 import { Donut, MiniBars, PageBars, Spark } from "@/components/shared/charts";
 import { Button } from "@/components/ui/button";
@@ -9,6 +9,7 @@ import { ago } from "@/lib/format";
 import { visibleEvent } from "@/lib/prefs";
 import { cn } from "@/lib/utils";
 import { useWorkspace } from "@/providers/workspace-provider";
+import { Page } from "@/components/shared/page";
 
 const EVENT: Record<string, [typeof FileText, string]> = {
   security: [ShieldCheck, "text-red-500 bg-red-500/12"], indexed: [FileText, "text-emerald-500 bg-emerald-500/12"], summary: [Sparkles, "text-violet-500 bg-violet-500/12"],
@@ -62,7 +63,7 @@ export function Dashboard() {
   ].filter((q) => q.href !== "/visuals" || prefs.visual_ai);
 
   return (
-    <div className="space-y-5">
+    <Page icon={LayoutDashboard} title="Dashboard" description="Your intelligent document workspace — activity, library and shortcuts.">
       <div className="grid gap-4 sm:grid-cols-2 xl:grid-cols-4">
         <Kpi icon={FileText} color="#2f7bf5" label="Total documents" value={t.documents} week={w.documents} art={<FileText className="h-11 w-11 text-info/30" strokeWidth={1.2} />} />
         <Kpi icon={FileText} color="#8b5cf6" label="Pages indexed" value={t.pages} week={w.pages} art={<Spark data={s.pages} color="#8b5cf6" />} />
@@ -119,6 +120,6 @@ export function Dashboard() {
           </section>
         </div>
       </div>
-    </div>
+    </Page>
   );
 }

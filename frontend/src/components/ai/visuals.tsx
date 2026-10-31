@@ -3,6 +3,7 @@ import { useEffect, useState } from "react";
 import { useRouter } from "next/navigation";
 import { BarChart3, FileText, Image as ImageIcon, Send, Settings } from "lucide-react";
 import { Answer, AskBar, Reasoning, Thinking, UserBubble, askDocs } from "@/components/shared/answer";
+import { PageHeader } from "@/components/shared/page";
 import { EmptyState, Spinner } from "@/components/shared/empty-state";
 import { Badge } from "@/components/ui/badge";
 import { Button } from "@/components/ui/button";
@@ -44,7 +45,7 @@ function FigureCard({ doc, f, onOpen }: { doc: string; f: Figure; onOpen: () => 
       {/* eslint-disable-next-line @next/next/no-img-element */}
       <button onClick={onOpen} className="group relative flex items-center justify-center bg-white p-3"><img src={`/api${base}/image`} alt={`Figure on page ${f.page}`} className="max-h-72 w-full object-contain transition-transform group-hover:scale-[1.02]" loading="lazy" /></button>
       <div className="space-y-3 p-5 text-sm">
-        <div className="flex items-center justify-between gap-2"><b>Page {f.page}{a?.type ? " · " + a.type : ""}</b><Badge variant={a?.method === "vlm" ? "success" : "default"}>{a?.method === "vlm" ? "AI analysed" : "Basic"}</Badge></div>
+        <div className="flex items-center justify-between gap-2"><b>Page {f.page}{a?.type ? " · " + a.type : ""}</b><Badge variant={a?.method === "vlm" ? "success" : "default"}>{a?.method === "vlm" ? (a.depth === "quick" ? "Quick scan" : "AI analysed") : "Basic"}</Badge></div>
         {(a?.title || f.caption) && <p className="text-muted-foreground">{a?.title || f.caption}</p>}
         {a?.description && <p>{a.description}</p>}
         <Reasoning steps={list(a?.reasoning)} label="Model reasoning" />
@@ -57,7 +58,7 @@ function FigureCard({ doc, f, onOpen }: { doc: string; f: Figure; onOpen: () => 
             <tbody className="divide-y">{(Array.isArray(s.points) ? s.points : []).map((p, j) => <tr key={j}><td className="p-2">{p.label}</td><td className="p-2 text-right tabular-nums">{p.value}</td></tr>)}</tbody></table>
         ))}
         {a?.ocr_text && <details><summary className="cursor-pointer text-muted-foreground">Text in figure</summary><p className="mt-1 text-muted-foreground">{a.ocr_text}</p></details>}
-        <Button variant="secondary" size="sm" disabled={busy} onClick={analyze}>{busy ? "Analysing…" : a?.method === "vlm" ? "Re-analyse" : "Analyse with AI"}</Button>
+        <Button variant="secondary" size="sm" disabled={busy} onClick={analyze}>{busy ? "Analysing…" : a?.method === "vlm" && a.depth !== "quick" ? "Re-analyse" : "Full analysis"}</Button>
         <div className="flex gap-2"><Input value={q} placeholder="Ask about this figure…" onChange={(e) => setQ(e.target.value)} onKeyDown={(e) => e.key === "Enter" && ask()} className="h-9" /><Button size="icon" className="h-9" disabled={asking} onClick={ask} aria-label="Ask"><Send /></Button></div>
         {asking && <Thinking label="Reading the figure…" />}
         {ans && !asking && <div className="rounded-lg bg-primary-soft p-3">{ans.answer}<Reasoning steps={ans.reasoning} /></div>}
@@ -103,13 +104,16 @@ export function Visuals() {
     <div className="flex h-full flex-col">
       <div className="flex-1 space-y-5 overflow-y-auto px-4 py-6 md:px-8">
         <div className="mx-auto max-w-5xl space-y-5">
+          <PageHeader icon={BarChart3} tint="green" title="Visual Intelligence" description="Charts, figures and images understood: values read, trends explained, questions answered." />
           <SelectCard docs={ready} value={ids} onChange={change} hint={hint} />
           {ids.length === 0 ? (
-            <div className="space-y-6 py-6 text-center">
-              <Art src="/visual-art.png" className="mx-auto h-48" />
-              <h1 className="text-[34px] font-extrabold leading-tight tracking-tight">Select document(s) to <span className="text-primary">get started</span></h1>
-              <p className="mx-auto max-w-xl text-[15px] text-muted-foreground">Choose one or more documents from your library and explore their charts, figures and images with AI-powered insights.</p>
-              {status && !status.llm.available && <p className="text-sm text-warning">The vision model isn&apos;t available, so figures get basic OCR descriptions only.</p>}
+            <div className="space-y-6">
+              <section className="surface space-y-4 card-pad text-center">
+                <Art src="/visual-art.png" className="mx-auto h-40" />
+                <h2 className="text-[28px] font-extrabold leading-tight tracking-tight">Select document(s) to <span className="text-primary">get started</span></h2>
+                <p className="mx-auto max-w-xl text-[15px] text-muted-foreground">Choose one or more documents from your library and explore their charts, figures and images with AI-powered insights.</p>
+                {status && !status.llm.available && <p className="text-sm text-warning">The vision model isn&apos;t available right now, so figures get basic OCR descriptions only.</p>}
+              </section>
               <div className="text-left"><FeatureCards items={FEATURES} onPick={(t) => (ids.length ? void send(PROMPTS[t]) : setHint("Select at least one document first."))} /></div>
             </div>
           ) : (

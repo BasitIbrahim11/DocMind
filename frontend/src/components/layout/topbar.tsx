@@ -1,11 +1,13 @@
 "use client";
 import { useEffect, useState } from "react";
-import { useRouter } from "next/navigation";
+import Link from "next/link";
+import { usePathname, useRouter } from "next/navigation";
 import { Bell, ChevronDown, LogOut, Menu, Moon, Search, Settings, Sun, User as UserIcon } from "lucide-react";
 import { Badge } from "@/components/ui/badge";
 import { Button } from "@/components/ui/button";
 import { DropdownMenu, DropdownMenuContent, DropdownMenuItem, DropdownMenuLabel, DropdownMenuSeparator, DropdownMenuTrigger } from "@/components/ui/dropdown-menu";
 import { Popover, PopoverContent, PopoverTrigger } from "@/components/ui/popover";
+import { Hint } from "@/components/ui/tooltip";
 import { ago, initials } from "@/lib/format";
 import { visibleEvent } from "@/lib/prefs";
 import { useSession } from "@/providers/session-provider";
@@ -42,32 +44,36 @@ function Notifications() {
   );
 }
 
-export function Topbar({ title, subtitle, onMenu, onSearch }: { title: string; subtitle: string; onMenu: () => void; onSearch: () => void }) {
+export function Topbar({ onMenu, onSearch }: { onMenu: () => void; onSearch: () => void }) {
   const { user, signOut } = useSession();
   const { busy, prefs, setPrefs } = useWorkspace();
   const router = useRouter();
+  const path = usePathname();
   const label = user!.name || user!.email;
   return (
-    <header className="sticky top-0 z-20 flex items-center gap-3 border-b bg-card/85 px-4 py-3 backdrop-blur-md md:px-7 md:py-4">
+    <header className="sticky top-0 z-20 flex items-center gap-3 border-b bg-card/85 px-4 py-3 backdrop-blur-md md:px-7">
       <Button variant="ghost" size="icon" className="md:hidden" onClick={onMenu} aria-label="Open menu"><Menu className="!size-5" /></Button>
-      <div className="min-w-0 flex-1 md:flex-none md:basis-72 lg:basis-80">
-        <h1 className="truncate text-xl font-extrabold tracking-tight md:text-[22px]">{title}</h1>
-        <p className="hidden truncate text-[13px] text-muted-foreground sm:block">{subtitle}</p>
-      </div>
-      <button onClick={onSearch} className="mx-auto hidden h-11 w-full max-w-xl items-center gap-3 rounded-xl border bg-background px-4 text-left text-sm text-muted-foreground shadow-sm transition-colors hover:border-primary/50 md:flex" aria-label="Search documents or ask a question">
-        <Search className="h-[18px] w-[18px]" /><span className="flex-1 truncate">Search documents, topics, or ask a question…</span>
-        <kbd className="rounded-md border bg-card px-1.5 py-0.5 text-[11px] font-semibold">Ctrl K</kbd>
+      <button onClick={onSearch} className="flex h-11 w-full max-w-xl items-center gap-3 rounded-xl border bg-background px-4 text-left text-sm text-muted-foreground shadow-sm transition-colors hover:border-primary/50" aria-label="Search documents or ask a question">
+        <Search className="h-[18px] w-[18px] shrink-0" /><span className="flex-1 truncate">Search documents, topics, or ask a question…</span>
+        <kbd className="hidden rounded-md border bg-card px-1.5 py-0.5 text-[11px] font-semibold sm:block">Ctrl K</kbd>
       </button>
-      <div className="ml-auto flex items-center gap-1.5">
-        {busy && <Badge variant="primary" className="hidden gap-1.5 sm:inline-flex" role="status"><span className="h-2 w-2 animate-pulse rounded-full bg-primary" />Processing…</Badge>}
-        <Button variant="ghost" size="icon" className="md:hidden" onClick={onSearch} aria-label="Search"><Search className="!size-5" /></Button>
-        <Button variant="ghost" size="icon" onClick={() => setPrefs({ theme: prefs.theme === "dark" ? "light" : "dark" })} aria-label="Toggle theme">
-          {prefs.theme === "dark" ? <Sun className="!size-5" /> : <Moon className="!size-5" />}
-        </Button>
+      {/* utilities: processing, theme, notifications, settings, account */}
+      <div className="ml-auto flex items-center gap-1" role="toolbar" aria-label="Utilities">
+        {busy && <Badge variant="primary" className="mr-1 hidden gap-1.5 sm:inline-flex" role="status"><span className="h-2 w-2 animate-pulse rounded-full bg-primary" />Processing…</Badge>}
+        <Hint label={prefs.theme === "dark" ? "Switch to light theme" : "Switch to dark theme"}>
+          <Button variant="ghost" size="icon" onClick={() => setPrefs({ theme: prefs.theme === "dark" ? "light" : "dark" })} aria-label="Toggle theme">
+            {prefs.theme === "dark" ? <Sun className="!size-5" /> : <Moon className="!size-5" />}
+          </Button>
+        </Hint>
         <Notifications />
+        <Hint label="Settings">
+          <Button variant="ghost" size="icon" asChild className={path.startsWith("/settings") ? "bg-accent text-foreground" : undefined}>
+            <Link href="/settings" aria-label="Settings" aria-current={path.startsWith("/settings") ? "page" : undefined}><Settings className="!size-5" /></Link>
+          </Button>
+        </Hint>
         <DropdownMenu>
           <DropdownMenuTrigger asChild>
-            <button className="flex items-center gap-2.5 rounded-xl py-1 pl-1 pr-2 transition-colors hover:bg-accent" aria-label="Account menu">
+            <button className="ml-1 flex items-center gap-2.5 rounded-xl py-1 pl-1 pr-2 transition-colors hover:bg-accent" aria-label="Account menu">
               <span className="grid h-9 w-9 place-items-center rounded-full bg-gradient-to-br from-primary to-violet-400 text-[13px] font-bold text-white">{initials(user!)}</span>
               <b className="hidden max-w-[140px] truncate text-sm lg:block">{label}</b><ChevronDown className="hidden h-4 w-4 text-muted-foreground lg:block" />
             </button>

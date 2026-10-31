@@ -70,7 +70,7 @@ def main():
     print("== upload + index")
     ids = {}
     for name, ctype in [("annual_report_2023.pdf", "application/pdf"), ("annual_report_2024.pdf", "application/pdf"), ("invoice_scan.png", "image/png")]:
-        r, _ = call("POST", "/documents", files={"file": (name, (SAMPLES / name).read_bytes(), ctype)})
+        r, _ = call("POST", "/documents", content=(SAMPLES / name).read_bytes(), headers={"X-File-Name": name})
         ids[name] = r.json()["id"]
     for name, i in ids.items():
         while True:

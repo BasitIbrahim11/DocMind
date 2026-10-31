@@ -4,7 +4,8 @@ import { AlertTriangle, CheckCircle2, Download, EyeOff, ScanLine, ShieldAlert, S
 import { toast } from "sonner";
 import { DocSelect } from "@/components/shared/doc-select";
 import { EmptyState } from "@/components/shared/empty-state";
-import { Hero, SectionHead, StatCard } from "@/components/shared/section";
+import { Page, SectionCard } from "@/components/shared/page";
+import { SectionHead, StatCard } from "@/components/shared/section";
 import { Badge } from "@/components/ui/badge";
 import { Button } from "@/components/ui/button";
 import { Card, CardContent } from "@/components/ui/card";
@@ -47,11 +48,11 @@ export function Privacy() {
   const riskLabel = res ? RISK[res.risk][0] : "Not scanned";
 
   return (
-    <div className="mx-auto max-w-5xl space-y-5">
-      <Hero tag={<><ShieldCheck className="h-3.5 w-3.5" />Privacy &amp; compliance</>} title={<>Find personal data<br />before it <span className="text-primary">leaves the building</span></>}>
-        Detects emails, phone numbers, payment cards (Luhn-checked), IBANs, national IDs, dates of birth — plus names and addresses with the vision-language model. Everything runs locally.
-        <div className="mt-5 flex max-w-xl flex-wrap gap-3"><DocSelect docs={ready} value={doc ? target : ""} onChange={setTarget} className="min-w-[260px] flex-1 bg-card" /><Button size="lg" className="h-11" disabled={!doc || !!busy} onClick={scan}><ScanLine />{busy === "scan" ? "Scanning…" : res ? "Re-scan" : "Scan document"}</Button></div>
-      </Hero>
+    <Page icon={ShieldCheck} tint="purple" title="Privacy Scan" width="max-w-5xl"
+      description="Finds emails, phones, payment cards (Luhn-checked), IBANs, national IDs, dates of birth — plus names and addresses with the model — and redacts them. Everything runs locally.">
+      <SectionCard icon={ScanLine} tint="purple" title="Document to scan" description="Pick a document, then scan it. Results are kept until you re-scan.">
+        <div className="flex flex-wrap gap-3"><DocSelect docs={ready} value={doc ? target : ""} onChange={setTarget} className="min-w-[260px] flex-1" /><Button size="lg" className="h-11" disabled={!doc || !!busy} onClick={scan}><ScanLine />{busy === "scan" ? "Scanning…" : res ? "Re-scan" : "Scan document"}</Button></div>
+      </SectionCard>
       {err && <p role="alert" className="text-sm font-medium text-destructive">{err}</p>}
 
       {res && doc && (
@@ -80,6 +81,6 @@ export function Privacy() {
         </>
       )}
       {!res && !busy && <Card><EmptyState icon={ShieldCheck} title={doc ? "Ready to scan" : "Select a document"} text={doc ? "Press “Scan document” to look for personal data." : "Pick a document from your library to check it for sensitive information."} /></Card>}
-    </div>
+    </Page>
   );
 }

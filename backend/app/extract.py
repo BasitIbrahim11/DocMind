@@ -169,7 +169,7 @@ def extract(doc_id: str, pages: list[int] | None = None, schema: dict[str, str] 
             res = None
 
     if res:
-        raw, errors, method = res["data"], llm.as_list(res.get("issues")), "llm"
+        raw, errors, method = res["data"], [], "llm"
     else:
         raw, errors, method = {}, [], "heuristic"
         if schema:
@@ -191,7 +191,9 @@ def extract(doc_id: str, pages: list[int] | None = None, schema: dict[str, str] 
     errors += [e for e in _arithmetic(raw) if e not in errors]
 
     res = res or {}
-    out = {"data": raw, "valid": not errors, "errors": errors, "method": method, "template": template or ("custom" if schema else "auto"),
+    # `errors` are deterministic checks only (arithmetic, required fields, types), so `valid` means something. What the model
+    # remarks about the document ("marked as a sample", "no contact details") is advisory and kept apart as `warnings`.
+    out = {"data": raw, "valid": not errors, "errors": errors, "warnings": llm.as_list(res.get("issues"), 6), "method": method, "template": template or ("custom" if schema else "auto"),
            "reasoning": llm.as_list(res.get("reasoning")), "document_type": res.get("document_type"),
            "field_confidence": res.get("field_confidence") if isinstance(res.get("field_confidence"), dict) else {},
            "field_pages": res.get("field_pages") if isinstance(res.get("field_pages"), dict) else {}}

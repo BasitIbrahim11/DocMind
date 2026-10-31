@@ -3,7 +3,7 @@ import { Fragment, useEffect, useRef, useState } from "react";
 import { useSearchParams } from "next/navigation";
 import { FileText, Search as SearchIcon, Table2, Image as ImageIcon } from "lucide-react";
 import { EmptyState, Spinner } from "@/components/shared/empty-state";
-import { Hero } from "@/components/shared/section";
+import { Page } from "@/components/shared/page";
 import { MultiDocSelect } from "@/components/shared/doc-select";
 import { Badge } from "@/components/ui/badge";
 import { Button } from "@/components/ui/button";
@@ -44,10 +44,8 @@ export function Search() {
   useEffect(() => { if (params.get("q")) void run(params.get("q")!); }, []); // eslint-disable-line react-hooks/exhaustive-deps
 
   return (
-    <div className="mx-auto max-w-4xl space-y-5">
-      <Hero tag={<><SearchIcon className="h-3.5 w-3.5" />Hybrid semantic search</>} title={<>Find any passage<br />across <span className="text-primary">every document</span></>}>
-        Meaning-aware search (neural embeddings + BM25, fused) over text, tables and chart analyses. Results open the exact page with the match highlighted.
-      </Hero>
+    <Page icon={SearchIcon} title="Search" width="max-w-4xl"
+      description="Meaning-aware search (neural embeddings + BM25, fused) over text, tables and chart analyses. Results open the exact page.">
       <Card><CardContent className="space-y-3">
         <form className="flex gap-2" onSubmit={(e) => { e.preventDefault(); void run(); }}>
           <div className="relative flex-1"><SearchIcon className="pointer-events-none absolute left-4 top-1/2 h-[18px] w-[18px] -translate-y-1/2 text-muted-foreground" />
@@ -82,6 +80,6 @@ export function Search() {
         )
       )}
       {!busy && !hits && !err && ready.length === 0 && <Card><EmptyState title="No documents to search yet" text="Upload documents and they become searchable as soon as they're indexed." /></Card>}
-    </div>
+    </Page>
   );
 }

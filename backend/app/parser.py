@@ -1,5 +1,9 @@
 """Layout-aware document parsing with PyMuPDF (+ OCR for scanned pages)."""
+import concurrent.futures as cf
+import multiprocessing as mp
+import os
 import statistics
+import threading
 import uuid
 from pathlib import Path
 
@@ -154,25 +158,99 @@ def build_chunks(doc_id: str, pages: list[dict], max_chars: int = 900) -> list[d
     return chunks
 
 
-def parse_document(path: Path, doc_id: str, pages_dir: Path, progress=None) -> dict:
-    d = fitz.open(path)
-    pages = []
-    pages_dir.mkdir(parents=True, exist_ok=True)
-    for i, page in enumerate(d):
-        els, stats = parse_page(page)
-        png = render_png(page)
-        (pages_dir / f"{i + 1}.png").write_bytes(png)
-        text_len = sum(len(e["text"]) for e in els if e["kind"] in ("paragraph", "heading"))
-        method = "text"
-        if text_len < 40:  # scanned / image-only page
-            txt, method = ocr.ocr_image(png)
-            if txt:
-                els = [e for e in els if e["kind"] != "paragraph"]
-                els.append({"kind": "paragraph", "text": txt, "bbox": [0, 0, page.rect.width, page.rect.height]})
-        pages.append({"page": i + 1, "elements": els, "method": method, **stats,
-                      "width": page.rect.width, "height": page.rect.height})
+# ---------------------------------------------------------------- parallel page processing
+# A page's work (layout analysis, rendering, OCR) is CPU-bound and independent of every other page, so pages run in a pool
+# of worker processes shared by all uploads (the pool size also bounds CPU use when several documents arrive at once).
+WORKERS = int(os.getenv("DOCMIND_PARSE_WORKERS", str(max(2, min(4, (os.cpu_count() or 4) // 3)))))  # OCR stops scaling past the physical cores
+PARALLEL_MIN_PAGES = 3  # below this the pool's hand-off costs more than it saves
+_pool: dict = {"p": None}
+_pool_lock = threading.Lock()
+_open_docs: dict[str, fitz.Document] = {}  # per worker process
+
+
+def _get_pool() -> cf.ProcessPoolExecutor:
+    with _pool_lock:
+        if _pool["p"] is None:
+            _pool["p"] = cf.ProcessPoolExecutor(max_workers=WORKERS, mp_context=mp.get_context("spawn"))  # spawn: the parent holds CUDA state
+        return _pool["p"]
+
+
+def _reset_pool() -> None:
+    with _pool_lock:
+        p, _pool["p"] = _pool["p"], None
+    if p is not None:
+        p.shutdown(wait=False, cancel_futures=True)
+
+
+def warm_pool() -> None:
+    """Starts the workers ahead of the first upload (spawning and importing takes a second or two)."""
+    try:
+        pool = _get_pool()
+        for f in [pool.submit(abs, 0) for _ in range(WORKERS)]:
+            f.result(timeout=60)
+    except Exception:
+        _reset_pool()
+
+
+def _page_job(path: str, i: int, pages_dir: str, dpi: int, ocr_mode: str) -> dict:
+    """Runs in a worker: analyse page i, write its image, and run RapidOCR when the page has no text layer."""
+    doc = _open_docs.get(path)
+    if doc is None:
+        if len(_open_docs) >= 4:
+            _open_docs.pop(next(iter(_open_docs))).close()
+        doc = _open_docs[path] = fitz.open(path)
+    page = doc[i]
+    els, stats = parse_page(page)
+    png = page.get_pixmap(dpi=dpi).tobytes("png")
+    Path(pages_dir, f"{i + 1}.png").write_bytes(png)
+    text_len = sum(len(e["text"]) for e in els if e["kind"] in ("paragraph", "heading"))
+    first = ocr.rapid(png) if text_len < 40 and ocr_mode != "vlm" else None  # scanned / image-only page
+    return {"i": i, "elements": els, "stats": stats, "text_len": text_len, "ocr": first, "width": page.rect.width, "height": page.rect.height}
+
+
+def _run_jobs(path: Path, n: int, pages_dir: Path, progress) -> list[dict]:
+    args = (str(path), None, str(pages_dir), config.RENDER_DPI, config.OCR_ENGINE)
+    results: dict[int, dict] = {}
+
+    def record(r: dict) -> None:
+        results[r["i"]] = r
         if progress:
-            progress(i + 1, len(d))
+            progress(len(results), n)
+
+    if n >= PARALLEL_MIN_PAGES and WORKERS > 1:
+        try:
+            pool = _get_pool()
+            futs = [pool.submit(_page_job, args[0], i, *args[2:]) for i in range(n)]
+            for f in cf.as_completed(futs):
+                record(f.result())
+        except Exception as e:  # a worker died or the pool couldn't start: finish the missing pages in this process
+            print(f"[parser] worker pool failed ({type(e).__name__}); finishing in-process", flush=True)
+            _reset_pool()
+    for i in range(n):
+        if i not in results:
+            record(_page_job(args[0], i, *args[2:]))
+    return [results[i] for i in range(n)]
+
+
+def parse_document(path: Path, doc_id: str, pages_dir: Path, progress=None, ai_progress=None) -> dict:
+    """Parses every page. `progress(done, total)` reports page jobs; `ai_progress(done, total)` reports model-based text
+    recognition for pages RapidOCR couldn't read confidently."""
+    d = fitz.open(path)
     n = len(d)
     d.close()
+    pages_dir.mkdir(parents=True, exist_ok=True)
+    jobs = _run_jobs(path, n, pages_dir, progress)
+    pages = []
+    scanned = [r for r in jobs if r["text_len"] < 40]
+    for r in jobs:
+        els, method = r["elements"], "text"
+        if r["text_len"] < 40:
+            png = (pages_dir / f"{r['i'] + 1}.png").read_bytes()
+            if ai_progress:
+                ai_progress(scanned.index(r) + 1, len(scanned))
+            txt, method = ocr.finish(png, r["ocr"])
+            if txt:
+                els = [e for e in els if e["kind"] != "paragraph"]
+                els.append({"kind": "paragraph", "text": txt, "bbox": [0, 0, r["width"], r["height"]]})
+        pages.append({"page": r["i"] + 1, "elements": els, "method": method, **r["stats"], "width": r["width"], "height": r["height"]})
     return {"pages": pages, "num_pages": n}

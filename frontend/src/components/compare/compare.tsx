@@ -4,7 +4,8 @@ import { useRouter } from "next/navigation";
 import { ArrowLeftRight, BarChart3, Files, FileSearch, Scale, Send } from "lucide-react";
 import { DocSelect } from "@/components/shared/doc-select";
 import { Thread, useChat } from "@/components/shared/answer";
-import { Hero, IconTile } from "@/components/shared/section";
+import { Page } from "@/components/shared/page";
+import { IconTile } from "@/components/shared/section";
 import { EmptyState } from "@/components/shared/empty-state";
 import { Badge } from "@/components/ui/badge";
 import { Button } from "@/components/ui/button";
@@ -76,8 +77,8 @@ export function Compare() {
   const ok = !!A && !!B && A !== B;
   const feats = [[Scale, "text-violet-500 bg-violet-500/12", "Identify differences", "Find key changes and compare information"], [FileSearch, "text-success bg-success-soft", "Side-by-side view", "Analyze content with clear comparisons"], [BarChart3, "text-info bg-info-soft", "AI-powered insights", "Get summaries and comparison highlights"]] as const;
   return (
-    <div className="mx-auto max-w-5xl space-y-5">
-      <Hero title={<>Compare documents <span className="text-primary">side by side</span></>}>Select two documents from your library to compare their content, find differences, and get AI-powered insights.</Hero>
+    <Page icon={ArrowLeftRight} tint="orange" title="Compare" width="max-w-5xl"
+      description="Select two documents to compare their content, find every difference and ask comparison questions.">
       <Card><CardContent className="space-y-4">
         <div className="flex items-center gap-3"><IconTile icon={Files} /><div><h2 className="text-[15px] font-bold">Select documents to compare</h2><p className="text-[13px] text-muted-foreground">Choose two documents from your library</p></div></div>
         <div className="grid items-end gap-3 md:grid-cols-[1fr_auto_1fr]">
@@ -100,6 +101,6 @@ export function Compare() {
         </Tabs>
       )}
       {ready.length === 0 && <EmptyState title="No documents yet" text="Upload at least two documents to compare them." />}
-    </div>
+    </Page>
   );
 }
