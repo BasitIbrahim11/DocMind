@@ -4,7 +4,6 @@ import { Check, ChevronDown } from "lucide-react";
 import { cn } from "@/lib/utils";
 
 const Select = S.Root;
-const SelectGroup = S.Group;
 const SelectValue = S.Value;
 const SelectTrigger = React.forwardRef<React.ElementRef<typeof S.Trigger>, React.ComponentPropsWithoutRef<typeof S.Trigger>>(
   ({ className, children, ...props }, ref) => (
@@ -37,5 +36,4 @@ const SelectItem = React.forwardRef<React.ElementRef<typeof S.Item>, React.Compo
   ),
 );
 SelectItem.displayName = "SelectItem";
-const SelectLabel = ({ className, ...p }: React.ComponentPropsWithoutRef<typeof S.Label>) => <S.Label className={cn("px-2.5 py-1.5 text-xs font-bold uppercase tracking-wide text-muted-foreground", className)} {...p} />;
-export { Select, SelectGroup, SelectValue, SelectTrigger, SelectContent, SelectItem, SelectLabel };
+export { Select, SelectValue, SelectTrigger, SelectContent, SelectItem };

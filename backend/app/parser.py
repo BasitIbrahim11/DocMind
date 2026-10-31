@@ -119,10 +119,6 @@ def _vector_charts(page, tables) -> list[list[float]]:
             if g["n"] >= 5 and g["box"].width > 90 and g["box"].height > 60 and g["box"].get_area() < 0.8 * area]
 
 
-def render_png(page: fitz.Page) -> bytes:
-    return page.get_pixmap(dpi=config.RENDER_DPI).tobytes("png")
-
-
 def build_chunks(doc_id: str, pages: list[dict], max_chars: int = 900) -> list[dict]:
     chunks, section, buf, buf_page = [], "", [], 0
 

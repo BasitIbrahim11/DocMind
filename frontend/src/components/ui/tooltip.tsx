@@ -17,4 +17,4 @@ TooltipContent.displayName = "TooltipContent";
 const Hint = ({ label, children, side }: { label: string; children: React.ReactNode; side?: "top" | "right" | "bottom" | "left" }) => (
   <Tooltip delayDuration={250}><TooltipTrigger asChild>{children}</TooltipTrigger><TooltipContent side={side}>{label}</TooltipContent></Tooltip>
 );
-export { Tooltip, TooltipTrigger, TooltipContent, TooltipProvider, Hint };
+export { TooltipProvider, Hint };

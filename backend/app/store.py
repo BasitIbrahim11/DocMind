@@ -87,12 +87,6 @@ def create_from_file(filename: str, tmp_path, size: int, owner: int) -> dict:
     return meta
 
 
-def create(filename: str, content: bytes, owner: int) -> dict:
-    tmp = config.DATA_DIR / f".upload-{uuid.uuid4().hex}"
-    tmp.write_bytes(content)
-    return create_from_file(filename, tmp, len(content), owner)
-
-
 def _persist(doc_id: str, pages=None, chunks=None, emb=None):
     d = _dir(doc_id)
     if pages is not None:

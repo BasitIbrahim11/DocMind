@@ -5,7 +5,6 @@ import { cn } from "@/lib/utils";
 
 const DropdownMenu = M.Root;
 const DropdownMenuTrigger = M.Trigger;
-const DropdownMenuGroup = M.Group;
 const DropdownMenuContent = React.forwardRef<React.ElementRef<typeof M.Content>, React.ComponentPropsWithoutRef<typeof M.Content>>(
   ({ className, sideOffset = 6, ...props }, ref) => (
     <M.Portal>
@@ -37,4 +36,4 @@ const DropdownMenuLabel = ({ className, ...p }: React.ComponentPropsWithoutRef<t
   <M.Label className={cn("px-2.5 py-1.5 text-xs font-bold uppercase tracking-wide text-muted-foreground", className)} {...p} />
 );
 const DropdownMenuSeparator = ({ className, ...p }: React.ComponentPropsWithoutRef<typeof M.Separator>) => <M.Separator className={cn("-mx-1 my-1.5 h-px bg-border", className)} {...p} />;
-export { DropdownMenu, DropdownMenuTrigger, DropdownMenuContent, DropdownMenuItem, DropdownMenuLabel, DropdownMenuSeparator, DropdownMenuGroup, DropdownMenuRadioGroup, DropdownMenuRadioItem };
+export { DropdownMenu, DropdownMenuTrigger, DropdownMenuContent, DropdownMenuItem, DropdownMenuLabel, DropdownMenuSeparator, DropdownMenuRadioGroup, DropdownMenuRadioItem };

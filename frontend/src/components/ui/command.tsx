@@ -42,4 +42,4 @@ const CommandItem = React.forwardRef<React.ElementRef<typeof CommandPrimitive.It
   ),
 );
 CommandItem.displayName = "CommandItem";
-export { Command, CommandDialog, CommandInput, CommandList, CommandEmpty, CommandGroup, CommandItem };
+export { CommandDialog, CommandInput, CommandList, CommandEmpty, CommandGroup, CommandItem };

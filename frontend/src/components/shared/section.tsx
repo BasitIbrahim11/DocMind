@@ -30,17 +30,3 @@ export function StatCard({ icon, tint, label, value, hint, className }: { icon: 
     </div>
   );
 }
-
-/** Hero banner used at the top of tool pages. */
-export function Hero({ tag, title, children, art, className }: { tag?: React.ReactNode; title: React.ReactNode; children?: React.ReactNode; art?: React.ReactNode; className?: string }) {
-  return (
-    <section className={cn("relative overflow-hidden rounded-2xl border bg-gradient-to-br from-primary-soft via-card to-card card-pad", className)}>
-      <div className="relative z-10 max-w-2xl space-y-3">
-        {tag && <span className="inline-flex items-center gap-1.5 rounded-full bg-primary/10 px-3 py-1 text-xs font-bold text-primary">{tag}</span>}
-        <h2 className="text-[28px] font-extrabold leading-[1.15] tracking-tight md:text-[34px]">{title}</h2>
-        {children && <div className="text-[15px] text-muted-foreground">{children}</div>}
-      </div>
-      {art && <div className="pointer-events-none absolute inset-y-0 right-0 hidden w-[42%] items-center justify-center opacity-90 lg:flex" aria-hidden>{art}</div>}
-    </section>
-  );
-}
