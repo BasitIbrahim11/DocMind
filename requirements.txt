@@ -20,8 +20,9 @@ pillow>=10.0,<13
 numpy>=1.26,<3
 rapidocr-onnxruntime>=1.3  # CPU OCR for scanned pages (PaddleOCR models on ONNX)
 
-# --- GPU monitoring (NVML; reads memory without creating a CUDA context) ---
+# --- Resource monitoring: GPU via NVML (reads memory without creating a CUDA context), CPU and RAM via psutil ---
 nvidia-ml-py>=12
+psutil>=5.9
 
 # --- Vision-language model: Qwen/Qwen3-VL-8B-Instruct ---
 torch>=2.5

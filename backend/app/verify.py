@@ -24,6 +24,14 @@ def _numbers(t: str) -> set[str]:
     return qa._numbers(t)
 
 
+def _closest_sentence(claim: str, text: str) -> str:
+    """The sentence (or table row) of a passage that shares the most words and numbers with the claim: what the no-model checker
+    points at, instead of the passage's first 240 characters."""
+    want = set(evidence.tokens(claim)) - embeddings.STOP
+    parts = [p.strip() for p in re.split(r"(?<=[.!?])\s+|\n+", text) if p.strip()]
+    return max(parts, key=lambda p: len(want & set(evidence.tokens(p))), default=text[:240])[:240]
+
+
 def _heuristic(claim: str, hits: list[dict]) -> dict:
     """No model: compare keywords and numbers with the best passage. Conservative: numbers that never appear → contradicted/not_found."""
     if not hits or hits[0]["relevance"] < config.MIN_EVIDENCE:
@@ -34,9 +42,9 @@ def _heuristic(claim: str, hits: list[dict]) -> dict:
     cover = len(kw & set(embeddings.keywords(best["text"]))) / (len(kw) or 1)
     if nums and not nums <= ev_nums:
         return {"verdict": "contradicted" if cover >= 0.5 else "not_found",
-                "explanation": f"The closest passage doesn't contain {', '.join(sorted(nums - ev_nums))}.", "quotes": [best["text"][:240]]}
+                "explanation": f"The closest passage doesn't contain {', '.join(sorted(nums - ev_nums))}.", "quotes": [_closest_sentence(claim, best["text"])]}
     return {"verdict": "supported" if cover >= 0.7 else "partially_supported" if cover >= 0.4 else "not_found",
-            "explanation": f"{round(cover * 100)}% of the claim's key terms appear in the closest passage.", "quotes": [best["text"][:240]]}
+            "explanation": f"{round(cover * 100)}% of the claim's key terms appear in the closest passage.", "quotes": [_closest_sentence(claim, best["text"])]}
 
 
 def _norm(s: str) -> str:
@@ -64,7 +72,7 @@ def verify_claim(claim: str, doc_ids: list[str]) -> dict:
         ctx = "\n\n".join(f"[{h['doc_name']} | page {h['page']}]\n{h['text'][:1500]}" for h in hits)
         data = llm.chat_json(f"EVIDENCE:\n{ctx}\n\nCLAIM: {claim}\n\n"
                              'Reply as JSON: {"verdict": "supported|partially_supported|contradicted|not_found", "explanation": str, '
-                             '"quotes": [exact short quotes from the evidence], "pages": [int]}', SYSTEM, max_tokens=700)
+                             '"quotes": [the shortest exact quote (one sentence or table row) for each part of the evidence you relied on], "pages": [int]}', SYSTEM, max_tokens=700)
         if data and data.get("verdict") in VERDICTS:
             quotes = [q for q in llm.as_list(data.get("quotes"), 3) if any(_norm(q) and _norm(q) in _norm(h["text"]) for h in hits)]  # drop invented quotes
             res = {"verdict": data["verdict"], "explanation": str(data.get("explanation", ""))[:500], "quotes": quotes}

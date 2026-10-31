@@ -142,8 +142,9 @@ export function EvidenceViewer({ items, index, onClose }: { items: EvidenceItem[
         )}
         <main ref={stage} className="relative min-w-0 flex-1 overflow-auto bg-muted/50 p-4 md:p-6">
           {missing && (
-            <div role="status" className="sticky top-0 z-10 mx-auto mb-3 flex w-fit max-w-full items-center gap-2 rounded-full border bg-card px-4 py-1.5 text-xs font-semibold text-muted-foreground shadow-card">
-              <Info className="h-3.5 w-3.5 text-primary" />Exact location unavailable for this citation — showing the cited page.
+            <div role="status" className="sticky top-0 z-10 mx-auto mb-3 max-w-2xl rounded-2xl border bg-card px-4 py-3 text-sm shadow-card">
+              <p className="flex items-center gap-2 text-xs font-bold text-muted-foreground"><Info className="h-3.5 w-3.5 shrink-0 text-primary" />Exact location unavailable — nothing is highlighted on the page</p>
+              {cur.quote && <blockquote className="mt-1.5 line-clamp-5 border-l-2 border-primary/50 pl-3 text-[13px] leading-snug text-foreground/90">{cur.quote}</blockquote>}
             </div>
           )}
           <div className="relative mx-auto" style={{ width: `min(${zoom * 100}%, ${zoom * 1100}px)` }}>

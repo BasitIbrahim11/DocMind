@@ -197,15 +197,15 @@ def _enrich(doc_id: str) -> None:
         _set_meta(doc_id, enriching=False, enrich_pending=True, stage="Ready")
         return
     d = _dir(doc_id)
-    _set_meta(doc_id, enriching=True, enrich_pending=False, enrich_attempts=m.get("enrich_attempts", 0) + 1, stage="AI analysis")
+    _set_meta(doc_id, enriching=True, enrich_pending=False, enrich_attempts=m.get("enrich_attempts", 0) + 1, stage="Analysis")
     try:
         data = load(doc_id)
         chunks = data["chunks"]
         visual.enrich_chunks(doc_id, m["source"], chunks,
-                             progress=lambda i, n: _set_meta(doc_id, stage=f"AI analysis: figure {i}/{n}"))
+                             progress=lambda i, n: _set_meta(doc_id, stage=f"Analysis: figure {i}/{n}"))
         emb, sig = embeddings.embed_signed([f"{c['section']}\n{c['text']}" for c in chunks])
         _persist(doc_id, chunks=chunks, emb=emb)
-        _set_meta(doc_id, embed=sig, stage="AI analysis: summary")
+        _set_meta(doc_id, embed=sig, stage="Analysis: summary")
         from . import insights
         ov = insights.build(doc_id)
         auth.log_event(m["owner"], "summary", "Document summary generated", m["name"])

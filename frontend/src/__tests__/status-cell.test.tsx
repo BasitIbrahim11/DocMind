@@ -19,13 +19,13 @@ describe("StatusCell", () => {
     expect(screen.getByText("28%")).toBeInTheDocument();
   });
 
-  it("distinguishes ready, AI analysis running, AI analysis pending and errors", () => {
+  it("distinguishes ready, analysis running, analysis pending and errors", () => {
     const { rerender } = render(<StatusCell d={{ ...base, status: "ready" } as DocRow} />);
     expect(screen.getByText("Ready")).toBeInTheDocument();
-    rerender(<StatusCell d={{ ...base, status: "ready", enriching: true, stage: "AI analysis: figure 2/7" } as DocRow} />);
-    expect(screen.getByText("AI analysis: figure 2/7")).toBeInTheDocument();
+    rerender(<StatusCell d={{ ...base, status: "ready", enriching: true, stage: "Analysis: figure 2/7" } as DocRow} />);
+    expect(screen.getByText("Analysis: figure 2/7")).toBeInTheDocument();
     rerender(<StatusCell d={{ ...base, status: "ready", enrich_pending: true } as DocRow} />);
-    expect(screen.getByText("AI analysis pending")).toBeInTheDocument();
+    expect(screen.getByText("Analysis pending")).toBeInTheDocument();
     rerender(<StatusCell d={{ ...base, status: "error", error: "boom" } as DocRow} />);
     expect(screen.getByText("Error")).toHaveAttribute("title", "boom");
   });

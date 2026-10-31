@@ -1,6 +1,6 @@
 "use client";
 import { useMemo, useRef, useState } from "react";
-import { FolderOpen, Grid3x3, List, Plus, Search, SlidersHorizontal, Trash2, UploadCloud } from "lucide-react";
+import { ArrowDown, ArrowUp, ArrowUpDown, FolderOpen, Grid3x3, List, Plus, Search, SlidersHorizontal, Trash2, UploadCloud } from "lucide-react";
 import { toast } from "sonner";
 import { useConfirm } from "@/components/shared/confirm";
 import { EmptyState } from "@/components/shared/empty-state";
@@ -9,23 +9,36 @@ import { IconTile } from "@/components/shared/section";
 import { StatusCell } from "@/components/shared/status-cell";
 import { Button } from "@/components/ui/button";
 import { Checkbox } from "@/components/ui/checkbox";
-import { DropdownMenu, DropdownMenuContent, DropdownMenuRadioGroup, DropdownMenuRadioItem, DropdownMenuTrigger } from "@/components/ui/dropdown-menu";
+import { DropdownMenu, DropdownMenuContent, DropdownMenuLabel, DropdownMenuRadioGroup, DropdownMenuRadioItem, DropdownMenuSeparator, DropdownMenuTrigger } from "@/components/ui/dropdown-menu";
 import { Input } from "@/components/ui/input";
 import { Select, SelectContent, SelectItem, SelectTrigger, SelectValue } from "@/components/ui/select";
 import { ACCEPT } from "@/lib/api";
-import { ago, fmtSize, kindOf, type FileKind } from "@/lib/format";
+import { ago, fmtDate, fmtDateTime, fmtSize, fmtTime, kindOf, type FileKind } from "@/lib/format";
 import type { DocRow } from "@/lib/types";
 import { cn } from "@/lib/utils";
 import { useWorkspace } from "@/providers/workspace-provider";
 import { DocActions } from "./doc-actions";
 
+/** When a row was added. A file still being uploaded has no server date yet: it is the newest thing in the library. */
+const added = (d: DocRow) => (d.created ? Date.parse(d.created) || 0 : Number.MAX_SAFE_INTEGER);
 const SORTS: Record<string, [string, (a: DocRow, b: DocRow) => number]> = {
-  newest: ["Date added (newest)", (a, b) => +new Date((b as { created?: string }).created || 0) - +new Date((a as { created?: string }).created || 0)],
-  oldest: ["Date added (oldest)", (a, b) => +new Date((a as { created?: string }).created || 0) - +new Date((b as { created?: string }).created || 0)],
+  newest: ["Date added (newest)", (a, b) => added(b) - added(a)],
+  oldest: ["Date added (oldest)", (a, b) => added(a) - added(b)],
   name: ["Name (A–Z)", (a, b) => a.name.localeCompare(b.name)],
   nameDesc: ["Name (Z–A)", (a, b) => b.name.localeCompare(a.name)],
   pages: ["Pages (most first)", (a, b) => (b.num_pages || 0) - (a.num_pages || 0)],
+  pagesAsc: ["Pages (fewest first)", (a, b) => (a.num_pages || 0) - (b.num_pages || 0)],
   size: ["Size (largest first)", (a, b) => (b.size || 0) - (a.size || 0)],
+};
+/** A column header sorts by its first order, then flips to its second; the arrow shows the direction in use. */
+const COLUMN_SORT = { document: ["name", "nameDesc"], date: ["newest", "oldest"], pages: ["pages", "pagesAsc"] } as const;
+const DIRECTION: Record<string, "ascending" | "descending"> = { newest: "descending", oldest: "ascending", name: "ascending", nameDesc: "descending", pages: "descending", pagesAsc: "ascending" };
+const ADDED = [["any", "Any time", 0], ["today", "Today", 1], ["week", "Last 7 days", 7], ["month", "Last 30 days", 30]] as const;
+/** Documents added within the last `days` calendar days (today = since local midnight). Uploads in progress always count. */
+const within = (d: DocRow, days: number) => {
+  if (!days || !d.created) return true;
+  const from = new Date(); from.setHours(0, 0, 0, 0); from.setDate(from.getDate() - (days - 1));
+  return Date.parse(d.created) >= from.getTime();
 };
 const STATUSES = [["all", "All statuses"], ["ready", "Ready"], ["processing", "Processing"], ["error", "Failed"]] as const;
 const TYPES: [FileKind | "all", string, string | null][] = [["all", "All documents", null], ["PDF", "PDF", "bg-red-500"], ["Image", "Images", "bg-blue-500"], ["TIFF", "TIFF", "bg-violet-500"], ["Other", "Others", "bg-slate-400"]];
@@ -47,6 +60,7 @@ export function DocumentLibrary({ full = false }: { full?: boolean }) {
   const [q, setQ] = useState("");
   const [type, setType] = useState<FileKind | "all">("all");
   const [state, setState] = useState<string>("all");
+  const [period, setPeriod] = useState<(typeof ADDED)[number][0]>("any");
   const [sort, setSort] = useState("newest");
   const [deleting, setDeleting] = useState(false);
   const view = prefs.doc_view;
@@ -58,7 +72,8 @@ export function DocumentLibrary({ full = false }: { full?: boolean }) {
   const counts = useMemo(() => all.reduce<Record<string, number>>((c, d) => ({ ...c, [kindOf(d.name)]: (c[kindOf(d.name)] || 0) + 1 }), { all: all.length }), [all]);
   const rows = useMemo(() => all.filter((d) => (type === "all" || kindOf(d.name) === type)
     && (state === "all" || d.status === state || (state === "processing" && d.status === "uploading"))
-    && d.name.toLowerCase().includes(q.trim().toLowerCase())).sort(SORTS[sort][1]), [all, type, state, q, sort]);
+    && within(d, ADDED.find(([k]) => k === period)![2])
+    && d.name.toLowerCase().includes(q.trim().toLowerCase())).sort(SORTS[sort][1]), [all, type, state, period, q, sort]);
   const shown = full ? rows : rows.slice(0, 6);
   const ready = rows.filter((d) => d.status === "ready");
   const allOn = ready.length > 0 && ready.every((d) => sel.includes(d.id));
@@ -75,6 +90,17 @@ export function DocumentLibrary({ full = false }: { full?: boolean }) {
     else toast.success(`Deleted ${n} document${n === 1 ? "" : "s"}`);
   };
   const toggleAll = () => setSel((s) => (allOn ? s.filter((id) => !ready.some((d) => d.id === id)) : [...new Set([...s, ...ready.map((d) => d.id)])]));
+  const head = (col: keyof typeof COLUMN_SORT, label: string, className?: string) => {
+    const [first, second] = COLUMN_SORT[col], on = sort === first || sort === second;
+    const Arrow = !on ? ArrowUpDown : DIRECTION[sort] === "ascending" ? ArrowUp : ArrowDown;
+    return (
+      <th className={cn("p-2", className)} aria-sort={on ? DIRECTION[sort] : "none"}>
+        <button onClick={() => setSort(sort === first ? second : first)} className={cn("inline-flex items-center gap-1 rounded uppercase tracking-wide transition-colors hover:text-foreground", on && "text-foreground")}>
+          {label}<Arrow className={cn("h-3.5 w-3.5", !on && "opacity-40")} />
+        </button>
+      </th>
+    );
+  };
   const note = (d: DocRow) => (d.status === "error" ? <span className="text-destructive">{d.error}</span> : d.status === "uploading" ? "Uploading…" : "Added " + ago(d.created));
 
   return (
@@ -88,8 +114,14 @@ export function DocumentLibrary({ full = false }: { full?: boolean }) {
             <>
               <div className="relative"><Search className="pointer-events-none absolute left-3 top-1/2 h-4 w-4 -translate-y-1/2 text-muted-foreground" /><Input value={q} onChange={(e) => setQ(e.target.value)} placeholder="Search documents…" aria-label="Search in documents" className="h-9 w-44 pl-9 sm:w-56" /></div>
               <DropdownMenu>
-                <DropdownMenuTrigger asChild><Button variant={state === "all" ? "secondary" : "soft"} size="sm"><SlidersHorizontal />Filter</Button></DropdownMenuTrigger>
-                <DropdownMenuContent align="end"><DropdownMenuRadioGroup value={state} onValueChange={setState}>{STATUSES.map(([k, l]) => <DropdownMenuRadioItem key={k} value={k}>{l}</DropdownMenuRadioItem>)}</DropdownMenuRadioGroup></DropdownMenuContent>
+                <DropdownMenuTrigger asChild><Button variant={state === "all" && period === "any" ? "secondary" : "soft"} size="sm"><SlidersHorizontal />Filter</Button></DropdownMenuTrigger>
+                <DropdownMenuContent align="end">
+                  <DropdownMenuLabel>Status</DropdownMenuLabel>
+                  <DropdownMenuRadioGroup value={state} onValueChange={setState}>{STATUSES.map(([k, l]) => <DropdownMenuRadioItem key={k} value={k}>{l}</DropdownMenuRadioItem>)}</DropdownMenuRadioGroup>
+                  <DropdownMenuSeparator />
+                  <DropdownMenuLabel>Date added</DropdownMenuLabel>
+                  <DropdownMenuRadioGroup value={period} onValueChange={(v) => setPeriod(v as typeof period)}>{ADDED.map(([k, l]) => <DropdownMenuRadioItem key={k} value={k}>{l}</DropdownMenuRadioItem>)}</DropdownMenuRadioGroup>
+                </DropdownMenuContent>
               </DropdownMenu>
             </>
           )}
@@ -139,14 +171,14 @@ export function DocumentLibrary({ full = false }: { full?: boolean }) {
         <EmptyState icon={all.length ? Search : UploadCloud} title={all.length ? "No documents match" : "No documents yet"}
           text={all.length ? "Try a different search or filter." : "Upload once — every tool (Ask, Visual, Extract, Compare, Privacy) uses your library."}>
           {!all.length && <Button size="lg" onClick={() => input.current?.click()}><Plus />Upload document</Button>}
-          {(q || type !== "all" || state !== "all") && <Button variant="secondary" onClick={() => { setQ(""); setType("all"); setState("all"); }}>Clear filters</Button>}
+          {(q || type !== "all" || state !== "all" || period !== "any") && <Button variant="secondary" onClick={() => { setQ(""); setType("all"); setState("all"); setPeriod("any"); }}>Clear filters</Button>}
         </EmptyState>
       ) : view === "list" ? (
         <div className="-mx-1 overflow-x-auto">
-          <table className="w-full min-w-[640px] text-sm">
+          <table className="w-full min-w-[760px] text-sm">
             <thead><tr className="text-left text-xs font-bold uppercase tracking-wide text-muted-foreground">
               <th className="w-10 p-2"><Checkbox aria-label="Use all listed documents" checked={allOn ? true : ready.some((d) => sel.includes(d.id)) ? "indeterminate" : false} disabled={!ready.length} onCheckedChange={toggleAll} /></th>
-              <th className="p-2">Document</th><th className="p-2">Type</th><th className="p-2 text-right">Pages</th>{full && <><th className="p-2 text-right">Tables</th><th className="p-2 text-right">Figures</th></>}<th className="p-2">Status</th><th className="p-2 text-right">Actions</th>
+              {head("document", "Document")}<th className="p-2">Type</th>{head("date", "Date added")}{head("pages", "Pages", "text-right [&>button]:flex-row-reverse")}{full && <><th className="p-2 text-right">Tables</th><th className="p-2 text-right">Figures</th></>}<th className="p-2">Status</th><th className="p-2 text-right">Actions</th>
             </tr></thead>
             <tbody className="divide-y">
               {shown.map((d) => {
@@ -154,8 +186,9 @@ export function DocumentLibrary({ full = false }: { full?: boolean }) {
                 return (
                   <tr key={d.id} className={cn("transition-colors hover:bg-accent/50", sel.includes(d.id) && "bg-primary-soft/60")}>
                     <td className="p-2"><Checkbox aria-label={`Use ${d.name}`} checked={sel.includes(d.id)} disabled={d.status !== "ready"} onCheckedChange={() => toggle(d.id)} /></td>
-                    <td className="p-2"><div className="flex min-w-0 items-center gap-3"><Thumb d={d} /><div className="min-w-0"><b className="block max-w-[320px] truncate" title={d.name}>{d.name}</b><small className="text-xs text-muted-foreground">{full && d.size ? fmtSize(d.size) + " · " : ""}{note(d)}</small></div></div></td>
+                    <td className="p-2"><div className="flex min-w-0 items-center gap-3"><Thumb d={d} /><div className="min-w-0"><b className="block max-w-[320px] truncate" title={d.name}>{d.name}</b><small className="text-xs text-muted-foreground">{d.status === "error" ? note(d) : fmtSize(d.size) || (d.status === "uploading" ? "Uploading…" : "")}</small></div></div></td>
                     <td className="p-2"><span className={cn("rounded-full px-2.5 py-0.5 text-xs font-bold", TYPE_BADGE[k])}>{k === "Other" ? "File" : k}</span></td>
+                    <td className="whitespace-nowrap p-2">{d.created ? <time dateTime={d.created} title={`${fmtDateTime(d.created)} · ${ago(d.created)}`}><b className="block font-semibold">{fmtDate(d.created)}</b><small className="text-xs text-muted-foreground">{fmtTime(d.created)}</small></time> : <span className="text-muted-foreground">Uploading…</span>}</td>
                     <td className="p-2 text-right tabular-nums">{d.num_pages || "–"}</td>
                     {full && <><td className="p-2 text-right tabular-nums">{st?.tables ?? "–"}</td><td className="p-2 text-right tabular-nums">{st?.figures ?? "–"}</td></>}
                     <td className="p-2"><StatusCell d={d} /></td>
@@ -173,7 +206,7 @@ export function DocumentLibrary({ full = false }: { full?: boolean }) {
               <label className="absolute right-3 top-3"><Checkbox aria-label={`Use ${d.name}`} checked={sel.includes(d.id)} disabled={d.status !== "ready"} onCheckedChange={() => toggle(d.id)} /></label>
               <Thumb d={d} />
               <b className="truncate pr-6 text-sm" title={d.name}>{d.name}</b>
-              <small className="text-xs text-muted-foreground">{d.num_pages ? `${d.num_pages} page${d.num_pages === 1 ? "" : "s"} · ` : ""}{fmtSize(d.size)}{d.size ? " · " : ""}{note(d)}</small>
+              <small className="text-xs text-muted-foreground" title={d.created ? fmtDateTime(d.created) : undefined}>{d.num_pages ? `${d.num_pages} page${d.num_pages === 1 ? "" : "s"} · ` : ""}{fmtSize(d.size)}{d.size ? " · " : ""}{note(d)}</small>
               <div className="mt-auto flex items-center justify-between pt-1"><StatusCell d={d} /><DocActions d={d} /></div>
             </div>
           ))}

@@ -24,16 +24,17 @@ Upload PDFs and scans, then ask questions with page-level citations, extract val
 | **Timeline** *(new)* | Dated events from one or more documents on a single chronological timeline (regex finds dates; the model titles and categorises them); each event links to its page. |
 | **Command palette** *(new)* | `Ctrl/⌘+K`: jump anywhere, open a document, search or ask. |
 | **Accounts** | Argon2id passwords, TOTP two-factor with recovery codes, device management, CSRF protection, rate limiting, per-user storage quota, password reset by email. |
-| **Settings** | Opened from the top bar, in four categories: **General** (workspace, default answer length, citations, privacy, notifications), **Appearance**, **AI Models** (everyone sees the active model's real status; administrators switch between the local Qwen3-VL and Ollama, load/unload, run a vision self-test and watch live VRAM) and **System** (administrators: backend status, OCR, retrieval, GPU, storage, limits). |
+| **Settings** | Opened from the top bar, in four categories: **General** (workspace, default answer length, citations, privacy, notifications), **Appearance**, **AI Models** (everyone sees the active model's real status; administrators also get **live GPU / VRAM / temperature, CPU and RAM readings** refreshed every 2 s from NVML and psutil — "Unavailable" where the machine can't report a value — and switch between the local Qwen3-VL and Ollama, load/unload and run a vision self-test), **Storage** (your usage against the quota and your largest documents) and **System** (administrators: backend status, OCR, retrieval, limits). |
 | **Live processing** | Uploads stream to disk as a raw body (instant, rejected early if too large). Each document shows its real stage — reading pages, embedding, saving index, ready — with a progress bar, while AI enrichment (summary, figures) finishes in the background without blocking use. |
 
 ## How evidence works
 
 Highlights are never estimated. The backend (`evidence.py`) returns boxes in PDF points, taken from where text really is:
 
-* **Text PDFs** — the word boxes of the PDF's text layer; a quote is matched to the run of words that contains it (≥ 80 % of its words), and numbers and dates match across formatting (`110` = `$110.00`, `2015-03-03` = *March 3, 2015*).
-* **Scans and images** — the text lines RapidOCR detected, saved while indexing (computed once on demand for older documents).
-* **Tables and charts** — the layout regions the parser measured.
+* **Text PDFs** — the word boxes of the PDF's text layer, turned with the page's rotation so they sit where the viewer draws it (cropped pages are measured from the crop's corner). A quote is matched to the run of words that contains it (≥ 80 % of its words) and **only the words that matched are marked**, one box per printed line. Numbers and dates match across formatting (`110` = `$110.00`, `2015-03-03` = *March 3, 2015*), and a number the page prints decides which of two similar passages is meant.
+* **Scans, photos and TIFFs** — the **word boxes** RapidOCR read (from the recogniser's own character positions), saved while indexing (computed once on demand for documents indexed earlier). Detection runs at 1280 px: at 960 px it skipped a line of a 130 dpi A4 scan and misread "million".
+* **Tables and charts** — a table row is marked through its words; a chart the model looked at is marked as the measured chart region. A whole table is never used as a stand-in for one cell.
+* **Privacy Scan** — each finding is located on every page it appears on.
 
 Where a claim, answer sentence, extracted value, diff line or summary sentence can't be found on the page, there is **no highlight**: the citation still opens the page, and the viewer says "Exact location unavailable". Quotes the model invents are dropped; a verdict without a real quote is reported as *Insufficient evidence*. API: `sources[].boxes`, `claims[].evidence[]`, `extract.evidence{}`, `compare.pages[].added_boxes / removed_boxes / common[]`, `search.results[].boxes` — all `[x0, y0, x1, y1]` in the page's own coordinate space (`GET /api/documents/{id}/pages/{n}` returns its width and height).
 
@@ -63,8 +64,9 @@ backend/app/
   llm.py                  model facade: exactly one active backend (local engine or Ollama), switching, health, JSON helpers
   ollama.py               Ollama client: health, model list/ps, chat, unload
   gpu.py · downloader.py  NVML GPU memory · resumable model download
-  parser.py · ocr.py      layout-aware parsing, tables, figures, OCR chain (OCR line boxes are kept for evidence)
-  evidence.py             where text really is on a page: word / OCR-line boxes, quote and sentence matching
+  parser.py · ocr.py      layout-aware parsing, tables, figures, OCR chain (OCR word boxes are kept for evidence)
+  evidence.py             where text really is on a page: word boxes (text layer / OCR), quote and sentence matching
+  resources.py            live GPU (NVML) / CPU / RAM readings for Settings → AI Models
   embeddings.py · retrieval.py · store.py   embeddings, BM25/FAISS/RRF, document store
   qa.py · insights.py · extract.py · compare.py · visual.py · privacy.py · report.py · verify.py · timeline.py
   auth.py · auth_routes.py · prefs.py · settings.py · deps.py

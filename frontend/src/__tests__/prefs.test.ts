@@ -3,13 +3,14 @@ import { ACCENTS, applyAppearance, DEFAULT_PREFS, visibleEvent } from "@/lib/pre
 
 describe("preferences", () => {
   it("applies theme, accent and density to the document root", () => {
-    applyAppearance({ ...DEFAULT_PREFS, theme: "dark", accent: "green", density: "compact" });
+    applyAppearance({ ...DEFAULT_PREFS, theme: "light", accent: "green", density: "compact" });
     const root = document.documentElement;
-    expect(root.classList.contains("dark")).toBe(true);
+    expect(root.classList.contains("dark")).toBe(false);
     expect(root.style.getPropertyValue("--primary")).toBe(ACCENTS.green[1]);
     expect(root.dataset.density).toBe("compact");
     applyAppearance({ ...DEFAULT_PREFS, accent: "nonexistent" });
-    expect(root.classList.contains("dark")).toBe(false);
+    expect(DEFAULT_PREFS.theme).toBe("dark"); // dark is the default theme
+    expect(root.classList.contains("dark")).toBe(true);
     expect(root.style.getPropertyValue("--primary")).toBe(ACCENTS.indigo[1]); // unknown accents fall back
   });
   it("filters notifications by the switches in Settings", () => {

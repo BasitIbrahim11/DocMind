@@ -30,6 +30,14 @@ export interface ModelInfo {
   available: boolean; backend: "local" | "ollama"; model: string | null; state: ModelState; detail: string; vision: boolean;
   quantization: string | null; device: string | null; progress: number | null; error: string | null;
 }
+/** One live reading of the machine (GET /resources, administrators): every value is measured; null means the machine can't report it. */
+export interface Resources {
+  time: number;
+  gpu: { available: true; name: string; driver: string | null; total_mb: number; used_mb: number; utilization: number | null; temperature_c: number | null } | { available: false; reason: string };
+  cpu: { percent: number | null; cores: number | null };
+  ram: { used_mb: number; total_mb: number } | null;
+  model: ModelInfo & { vram_mb: number | null };
+}
 export interface Gpu { name: string; total_mb: number; used_mb: number; free_mb: number }
 export interface Status {
   llm: ModelInfo; ocr: string; vector_backend: string; max_upload_mb: number; gpu: Gpu | null;
@@ -82,7 +90,7 @@ export interface CompareResult { similarity: number; pages: DiffPage[]; changed_
 
 export interface SearchHit { doc_id: string; doc_name: string; page: number; kind: string; section: string; snippet: string; relevance: number; boxes: Box[]; terms: string[] }
 
-export interface PrivacyItem { kind: string; label: string; severity: "high" | "medium" | "low"; preview: string; pages: number[]; count: number }
+export interface PrivacyItem { kind: string; label: string; severity: "high" | "medium" | "low"; preview: string; pages: number[]; count: number; boxes: Record<string, Box[]> }
 export interface PrivacyResult { items: PrivacyItem[]; total: number; by_kind: Record<string, number>; risk_score: number; risk: "none" | "low" | "medium" | "high"; model_assisted: boolean; pages: number }
 
 export interface SessionInfo { id: string; created_at: number; last_seen: number; ip: string; ua: string; current?: boolean }

@@ -81,7 +81,8 @@ LENGTHS = {
                          "that connects them, caveats and implications.",
                  "tokens": 2400, "sentences": 6, "steps": True, "min": 200, "max": None},
 }
-EVIDENCE_RULE = ('"evidence": up to 3 EXACT quotes copied word for word from the document text (max 30 words each) that support the answer, '
+EVIDENCE_RULE = ('"evidence": one EXACT quote per fact the answer states (up to 4), each the SHORTEST passage copied word for word from the document '
+                 'text that contains that fact: one sentence, clause or table row (max 30 words), never a whole paragraph and never text the answer does not use, '
                  'as {"doc": document name, "page": int, "quote": str}. Never paraphrase a quote; use [] if nothing can be quoted.')
 
 SYSTEM = ("You are DocMind, a document analyst. Answer ONLY from the provided evidence (text excerpts and page images). "

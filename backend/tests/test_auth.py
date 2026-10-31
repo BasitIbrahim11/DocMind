@@ -276,6 +276,7 @@ def test_settings_are_admin_only():
                        ("POST", "/api/models/unload", None), ("POST", "/api/models/download", None), ("POST", "/api/models/test", None)]:
         assert user.request(m, u, json=body).status_code == 403, u
     assert admin.get("/api/settings").status_code == 200 and admin.get("/api/models").status_code == 200
+    assert user.get("/api/resources").status_code == 200 and admin.get("/api/resources").status_code == 200  # live readings are for everyone signed in
     assert user.get("/api/status").status_code == 200
 
 
@@ -533,7 +534,7 @@ def test_user_preferences():
     r = c.put("/api/prefs", json={"landing": "ask", "accent": "pink", "answer_length": "detailed", "density": "compact",
                                   "theme": "system", "doc_view": 5, "evil": 1, "show_activity": "yes"}, headers=h).json()
     assert r["landing"] == "ask" and r["accent"] == "pink" and r["answer_length"] == "detailed" and r["density"] == "compact"
-    assert r["theme"] == "light" and r["doc_view"] == "grid" and r["show_activity"] is True and "evil" not in r  # bad values are ignored
+    assert r["theme"] == "dark" and r["doc_view"] == "grid" and r["show_activity"] is True and "evil" not in r  # bad values are ignored
     assert c.get("/api/prefs").json()["landing"] == "ask"  # persisted
     other = new_client()
     signup(other, "prefs2@example.com")

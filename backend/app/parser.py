@@ -1,6 +1,5 @@
 """Layout-aware document parsing with PyMuPDF (+ OCR for scanned pages)."""
 import concurrent.futures as cf
-import json
 import multiprocessing as mp
 import os
 import statistics
@@ -91,6 +90,9 @@ def parse_page(page: fitz.Page) -> tuple[list[dict], dict]:
             text = (text + "\n" if text else "") + "Chart labels: " + labels[:600]
         els.append({"kind": "figure", "text": text, "bbox": f, "vector": vec})
 
+    if page.rotation:  # PyMuPDF measures text and drawings on the unrotated page; every box is stored where the rotated page shows it
+        for e in els:
+            e["bbox"] = [round(v, 2) for v in fitz.Rect(e["bbox"]) * page.rotation_matrix]
     els.sort(key=lambda e: (round(e["bbox"][1] / 4), e["bbox"][0]))
     return els, {"figures": len(figs), "tables": len(tables)}
 
@@ -205,7 +207,7 @@ def _page_job(path: str, i: int, pages_dir: str, dpi: int, ocr_mode: str) -> dic
     first = ocr.rapid(png) if text_len < 40 and ocr_mode != "vlm" else None  # scanned / image-only page
     if first is not None:  # where each recognised line sits (page points), for evidence highlighting
         k = page.rect.width / pix.width
-        Path(pages_dir, f"{i + 1}.ocr.json").write_text(json.dumps([{"text": t, "box": [round(v * k, 1) for v in b]} for t, b in first[2]]))
+        ocr.save_page(Path(pages_dir, f"{i + 1}.ocr.json"), first[2], k)
     return {"i": i, "elements": els, "stats": stats, "text_len": text_len, "ocr": first, "width": page.rect.width, "height": page.rect.height}
 
 

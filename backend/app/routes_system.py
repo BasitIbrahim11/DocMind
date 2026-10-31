@@ -6,7 +6,7 @@ from datetime import datetime, timedelta, timezone
 from fastapi import APIRouter, Depends, HTTPException
 from pydantic import BaseModel, Field
 
-from . import auth, config, downloader, embeddings, gpu, llm, prefs, settings, store
+from . import auth, config, downloader, embeddings, gpu, llm, prefs, resources, settings, store
 from .auth_routes import admin_user, current_user
 from .errors import ModelUnavailable
 
@@ -43,6 +43,12 @@ def status(_: dict = Depends(current_user)):
     ocr = "rapidocr" if _has("rapidocr_onnxruntime") else ("vlm" if llm.vision() else "none")
     return {"llm": llm.info(), "ocr": ocr, "vector_backend": "faiss" if _has("faiss") else "numpy",
             "embeddings": embeddings.status(), "max_upload_mb": config.MAX_UPLOAD_MB, "gpu": gpu.info()}
+
+
+@router.get("/resources")
+def live_resources(_: dict = Depends(current_user)):
+    """Measured GPU / CPU / RAM utilisation and the model using them (every signed-in user, like the GPU memory in /api/status; the UI polls this every couple of seconds)."""
+    return resources.snapshot()
 
 
 @router.get("/prefs")

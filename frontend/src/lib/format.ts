@@ -12,6 +12,15 @@ export const ago = (t: string | number): string => {
   return `${n} ${u}${u !== "min" && n !== 1 ? "s" : ""} ago`;
 };
 
+const when = (t: string | number) => new Date(typeof t === "number" ? t * 1000 : t);
+const valid = (d: Date) => !Number.isNaN(d.getTime());
+/** "Nov 1, 2026" in the viewer's own time zone; "" for a missing or unreadable date. */
+export const fmtDate = (t: string | number): string => (valid(when(t)) ? when(t).toLocaleDateString("en-US", { month: "short", day: "numeric", year: "numeric" }) : "");
+/** "12:45 AM" in the viewer's own time zone. */
+export const fmtTime = (t: string | number): string => (valid(when(t)) ? when(t).toLocaleTimeString("en-US", { hour: "numeric", minute: "2-digit" }) : "");
+/** "Nov 1, 2026, 12:45:03 AM" — the full moment, for tooltips. */
+export const fmtDateTime = (t: string | number): string => (valid(when(t)) ? when(t).toLocaleString("en-US", { month: "short", day: "numeric", year: "numeric", hour: "numeric", minute: "2-digit", second: "2-digit" }) : "");
+
 export const initials = (u: { name?: string; email: string }) =>
   (u.name || u.email).split(/[\s@.]+/).filter(Boolean).slice(0, 2).map((p) => p[0].toUpperCase()).join("") || "U";
 

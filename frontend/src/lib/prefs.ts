@@ -2,7 +2,7 @@ import type { ActivityEvent, Prefs } from "./types";
 
 // Mirrors backend/app/prefs.py DEFAULTS
 export const DEFAULT_PREFS: Prefs = {
-  landing: "dashboard", doc_view: "grid", language: "en", theme: "light", show_activity: true, remember_selection: true,
+  landing: "dashboard", doc_view: "grid", language: "en", theme: "dark", show_activity: true, remember_selection: true,
   ai_summaries: true, followups: true, visual_ai: true, auto_detect: true, citation_style: "inline", answer_length: "balanced",
   store_history: true, save_chat: true, previews: true, auto_delete_days: 0, accent: "indigo", density: "default",
   n_analysis: true, n_extraction: true, n_digest: true, n_security: true, n_product: true,

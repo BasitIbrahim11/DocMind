@@ -8,6 +8,7 @@ _lock = threading.Lock()
 # AutoProcessor"); the model preload and the embedder warm-up both start at boot, so every heavy import goes through this lock.
 import_lock = threading.RLock()
 _cache: dict = {"t": 0.0, "v": None}
+_live: dict = {"t": 0.0, "v": None}
 _nvml = {"ok": None}
 
 
@@ -40,3 +41,33 @@ def info(max_age: float = 1.0) -> dict | None:
                 v = None
         _cache.update(t=time.time(), v=v)
         return v
+
+
+def _read(fn):
+    """One NVML reading, or None when the driver or this GPU doesn't offer it (e.g. temperature on some virtual GPUs)."""
+    try:
+        return fn()
+    except Exception:
+        return None
+
+
+def live(max_age: float = 0.5) -> dict:
+    """Real-time readings of GPU 0 from NVML: {"available": True, "name", "driver", "total_mb", "used_mb", "utilization" (%), "temperature_c"},
+    each reading None when it can't be read; or {"available": False, "reason"} without an NVIDIA GPU or driver."""
+    with _lock:
+        if time.time() - _live["t"] < max_age:
+            return _live["v"]
+    base = info(max_age)
+    if base is None:
+        v = {"available": False, "reason": "No NVIDIA GPU or driver was found (NVML is unavailable)."}
+    else:
+        import pynvml
+        h = pynvml.nvmlDeviceGetHandleByIndex(0)
+        drv = _read(pynvml.nvmlSystemGetDriverVersion)
+        v = {"available": True, "name": base["name"], "driver": drv.decode() if isinstance(drv, bytes) else drv,
+             "total_mb": base["total_mb"], "used_mb": base["used_mb"],
+             "utilization": _read(lambda: pynvml.nvmlDeviceGetUtilizationRates(h).gpu),
+             "temperature_c": _read(lambda: pynvml.nvmlDeviceGetTemperature(h, pynvml.NVML_TEMPERATURE_GPU))}
+    with _lock:
+        _live.update(t=time.time(), v=v)
+    return v

@@ -2,13 +2,14 @@
 
 Boxes are never estimated. They come from two real sources:
   * the PDF's own text layer (word boxes from PyMuPDF), or
-  * the lines RapidOCR detected on a scanned page (boxes saved while indexing, computed once on demand for older documents).
-A quote is matched to a run of consecutive words/lines on the page; when no run matches well enough, nothing is returned and the
-caller shows no highlight. Table and figure regions use the layout boxes the parser measured.
+  * the words RapidOCR read on a scanned page (word boxes from the recogniser's own character positions, saved while indexing and
+    computed once on demand for documents indexed earlier).
+A quote is matched to a run of consecutive words on the page and only the words that matched are marked, one box per printed line;
+when no run matches well enough, nothing is returned and the caller shows no highlight. Table and figure regions use the layout boxes the parser measured.
 
 Boxes are [x0, y0, x1, y1] in PDF points: the same coordinate space as the page size the viewer receives.
 """
-import json
+import difflib
 import re
 import threading
 from collections import Counter, OrderedDict, defaultdict
@@ -49,31 +50,107 @@ def _content(text: str) -> list[str]:
 def _text_units(path, page: int) -> list[tuple]:
     d = fitz.open(path)
     try:
-        words = d[page - 1].get_text("words")
+        pg = d[page - 1]
+        turn = pg.rotation_matrix  # words are measured on the unrotated page; the viewer shows the page as rotated
+        words = [(tuple(fitz.Rect(w[:4]) * turn), w[4], w[5], w[6]) for w in pg.get_text("words")]
     finally:
         d.close()
-    return [(t, [w[0], w[1], w[2], w[3]], (w[5], w[6])) for w in words for t in tokens(w[4])]
+    return [(t, list(b), (blk, ln)) for b, text, blk, ln in words for t in tokens(text)]
 
 
 def _ocr_segments(doc_id: str, page: int, width: float) -> list[dict]:
     f = store._dir(doc_id) / "pages" / f"{page}.ocr.json"
-    try:
-        return json.loads(f.read_text())
-    except (OSError, ValueError):
-        pass
+    lines = ocr.load_page(f)  # None: not saved yet, or saved in an older format (read again below)
+    if lines is not None:
+        return lines
     png = store.page_image(doc_id, page)
     res = ocr.rapid(png) if png else None
     if res is None:
         return []
     from PIL import Image
     import io
-    k = width / Image.open(io.BytesIO(png)).width
-    segs = [{"text": t, "box": [round(v * k, 1) for v in b]} for t, b in res[2]]
     try:
-        f.write_text(json.dumps(segs))
+        return ocr.save_page(f, res[2], width / Image.open(io.BytesIO(png)).width)
     except OSError:
-        pass
-    return segs
+        return []
+
+
+def _ocr_units(segs: list[dict]) -> list[tuple]:
+    """Words of the OCR lines as (token, box, line id, glue). `glue` keeps what is needed to split a long word whose spaces the recogniser
+    dropped ("andPortugal.Thechief…"): the word, the x-extent of each of its characters and its top and bottom."""
+    us = []
+    for n, seg in enumerate(segs):
+        words, cx, pos = seg.get("words"), seg.get("cx"), 0
+        if not words:  # a line the recogniser could not take apart: its own box stands for every word
+            us += [(t, seg["box"], ("o", n), None) for t in tokens(seg["text"])]
+            continue
+        for w in words:
+            at = seg["text"].find(w["t"], pos)
+            pos = at + len(w["t"]) if at >= 0 else pos
+            glue = (w["t"], cx[at:at + len(w["t"])], w["box"][1], w["box"][3]) if at >= 0 and cx and len(w["t"]) >= GLUED else None
+            us += [(t, w["box"], ("o", n), glue) for t in tokens(w["t"])]
+    return us
+
+
+OCR_PAD = 0.12  # horizontal margin of OCR highlights, as a share of line height
+GLUED = 12  # an OCR word this long may be several words run together
+
+
+def _unglue(u: tuple, need: set[str]) -> list[tuple] | None:
+    """Splits a long OCR word where it contains words that are being looked for, using the measured extents of its characters. Only
+    words the search wants are cut out; the rest stay as filler, and a word that is mostly not wanted is left alone."""
+    word, cx, y0, y1 = u[3]
+    keep = [i for i, ch in enumerate(word.lower())
+            if ch.isalnum() or (ch == "." and 0 < i < len(word) - 1 and word[i - 1].isdigit() and word[i + 1].isdigit())]
+    s = "".join(word[i].lower() for i in keep)
+    wanted = sorted((t for t in need if len(t) >= 3 or (t.isdigit() and len(t) >= 2)), key=len, reverse=True)
+    if not wanted or len(cx) < len(word):
+        return None
+    found = []
+    for m in re.finditer("|".join(re.escape(t) for t in wanted), s):
+        numeric = m.group().replace(".", "").isdigit()
+        if numeric and ((m.start() and (s[m.start() - 1].isdigit() or s[m.start() - 1] == ".")) or (m.end() < len(s) and s[m.end()].isdigit())):
+            continue  # "12" inside "2012" is not the number 12
+        found.append(m)
+    if not found or sum(m.end() - m.start() for m in found) < 0.5 * len(s):
+        return None
+    out, at = [], 0
+
+    def part(a: int, b: int, tok: str):
+        box = [cx[keep[a]][0], y0, cx[keep[b - 1]][1], y1]
+        out.append((tok, box, u[2], None))
+
+    for m in found:
+        if m.start() > at:
+            part(at, m.start(), s[at:m.start()])
+        part(m.start(), m.end(), m.group())
+        at = m.end()
+    if at < len(s):
+        part(at, len(s), s[at:])
+    return out
+
+
+def _ocr_prepare(us: list[tuple], want: list[str]) -> list[tuple]:
+    """OCR words made comparable to what is being looked for: run-together words split at the wanted words, and a one-character
+    misreading in a long word ("Sevile") read as the word wanted. Boxes are never changed, only which words they are credited to."""
+    need = set(want)
+    letters = [w for w in need if len(w) >= 6 and not any(c.isdigit() for c in w)]
+    out = []
+    for u in us:
+        t = u[0]
+        if t not in need:
+            if u[3] and len(t) >= GLUED:
+                parts = _unglue(u, need)
+                if parts:
+                    out += parts
+                    continue
+            if len(t) >= 6 and letters and not any(c.isdigit() for c in t):
+                close = difflib.get_close_matches(t, letters, n=1, cutoff=0.86)
+                if close:
+                    out.append((close[0], u[1], u[2], None))
+                    continue
+        out.append((t, u[1], u[2], None))
+    return out
 
 
 def units(doc_id: str, page: int) -> tuple[list[tuple], str]:
@@ -90,10 +167,7 @@ def units(doc_id: str, page: int) -> tuple[list[tuple], str]:
     path = store._dir(doc_id) / data["meta"]["source"]
     out = (_text_units(path, page), "text") if pg.get("method") == "text" else (None, "ocr")
     if out[0] is None:
-        us = []
-        for n, seg in enumerate(_ocr_segments(doc_id, page, pg["width"])):
-            us += [(t, seg["box"], ("o", n)) for t in tokens(seg["text"])]
-        out = (us, "ocr")
+        out = (_ocr_units(_ocr_segments(doc_id, page, pg["width"])), "ocr")
     with _units_lock:
         _units_cache[key] = out
         while len(_units_cache) > UNITS_CACHE:
@@ -103,8 +177,14 @@ def units(doc_id: str, page: int) -> tuple[list[tuple], str]:
 
 # ---------------------------------------------------------------- matching
 
+GAP = 3  # unmatched words tolerated inside a highlighted passage (footnote marks, a dropped article)
+LOOSE_GAP = 8  # a paraphrase leaves more words unmatched between the ones it kept
+
+
 def _best_run(us: list[tuple], want: list[str], min_recall: float, near: list[str] | None = None, loose: bool = False):
-    """The run of consecutive words that contains the most of `want`. Returns (recall, first, last) or None."""
+    """The run of consecutive words that contains the most of `want`. Returns (recall, matched word indexes) or None.
+    Numbers are what distinguish one passage from a similar one ("net revenue" appears on every page): a run that lacks a number which
+    the page does print elsewhere is a different passage, so it never counts."""
     n, m = len(us), len(want)
     if not n or not m:
         return None
@@ -113,41 +193,63 @@ def _best_run(us: list[tuple], want: list[str], min_recall: float, near: list[st
     for i, u in enumerate(us):
         if u[0] in need:
             at[u[0]].append(i)
+    numbers = {t for t in at if any(c.isdigit() for c in t)}
     # a quote tolerates a few interleaved words (footnote marks, line numbers); a paraphrase made of content words only needs more room
     window = 2 * m + 4 if loose else m + max(3, m // 3)
     near_set = set(near or ())
     best = None
     for i in sorted({i for v in at.values() for i in v}):
-        seen, hit, last = Counter(), 0, i
+        seen, hits = Counter(), []
         for k in range(i, min(n, i + window)):
             t = us[k][0]
             if need.get(t, 0) > seen[t]:
                 seen[t] += 1
-                hit += 1
-                last = k
-        recall = hit / m
-        if recall < min_recall:
+                hits.append(k)
+        recall = len(hits) / m
+        if recall < min_recall or not numbers <= {us[k][0] for k in hits}:
             continue
         context = sum(1 for u in us[max(0, i - 8):i] if u[0] in near_set) if near_set else 0
-        score = (round(recall, 3), context, -(last - i))
+        score = (round(recall, 3), context, -(hits[-1] - i))
         if best is None or score > best[0]:
-            best = (score, recall, i, last)
-    return None if best is None else (best[1], best[2], best[3])
+            best = (score, recall, hits)
+    return None if best is None else (best[1], best[2])
 
 
-def _boxes(us: list[tuple], first: int, last: int, source: str) -> list[list[float]]:
-    if source == "ocr":  # one box per detected line
-        seen, out = set(), []
+def _passages(us: list[tuple], hits: list[int], gap: int) -> list[tuple[int, int]]:
+    """The matched words as passages (first, last): words closer than `gap` unmatched words belong together, and a passage never
+    starts or ends on a function word ("the", "of") or consists of nothing else."""
+    groups, cur = [], [hits[0]]
+    for k in hits[1:]:
+        if k - cur[-1] - 1 <= gap:
+            cur.append(k)
+        else:
+            groups.append(cur)
+            cur = [k]
+    groups.append(cur)
+    out = []
+    for g in groups:
+        while len(g) > 1 and us[g[0]][0] in embeddings.STOP:
+            g = g[1:]
+        while len(g) > 1 and us[g[-1]][0] in embeddings.STOP:
+            g = g[:-1]
+        if any(us[k][0] not in embeddings.STOP for k in g):
+            out.append((g[0], g[-1]))
+    return out
+
+
+def _boxes(us: list[tuple], passages: list[tuple[int, int]], pad: float = 0.0) -> list[list[float]]:
+    """One box per printed line of each passage: the union of that line's words in it, widened by `pad` × the line's height at both
+    ends (the recogniser's character extents are tight, and a highlight that clips the last letter reads as wrong)."""
+    out = []
+    for first, last in passages:
+        lines: dict = {}
         for u in us[first:last + 1]:
-            if u[2] not in seen:
-                seen.add(u[2])
-                out.append(u[1])
-        return [[round(v, 1) for v in b] for b in out]
-    lines: dict = {}
-    for u in us[first:last + 1]:  # one box per text line: the union of the matched words on it
-        b = lines.setdefault(u[2], list(u[1]))
-        b[0], b[1], b[2], b[3] = min(b[0], u[1][0]), min(b[1], u[1][1]), max(b[2], u[1][2]), max(b[3], u[1][3])
-    return [[round(v, 1) for v in b] for b in lines.values()]
+            b = lines.setdefault(u[2], list(u[1]))
+            b[0], b[1], b[2], b[3] = min(b[0], u[1][0]), min(b[1], u[1][1]), max(b[2], u[1][2]), max(b[3], u[1][3])
+        for b in lines.values():
+            p = pad * (b[3] - b[1])
+            out.append([round(b[0] - p, 1), round(b[1], 1), round(b[2] + p, 1), round(b[3], 1)])
+    return out
 
 
 def locate(doc_id: str, page: int, quote: str, near: list[str] | None = None) -> dict | None:
@@ -160,12 +262,27 @@ def locate(doc_id: str, page: int, quote: str, near: list[str] | None = None) ->
 
 
 def _match(us, source, page, want, min_recall, near=None, loose=False) -> dict | None:
+    if source == "ocr":
+        us = _ocr_prepare(us, want)
     run = _best_run(us, want, min_recall, near, loose)
-    if not run:
+    passages = _passages(us, run[1], LOOSE_GAP if loose else GAP) if run else []
+    if not passages:
         return None
-    recall, a, b = run
-    return {"page": page, "boxes": _boxes(us, a, b, source), "method": source, "recall": round(recall, 2),
-            "text": " ".join(u[0] for u in us[a:b + 1])}
+    return {"page": page, "boxes": _boxes(us, passages, OCR_PAD if source == "ocr" else 0.0), "method": source, "recall": round(run[0], 2),
+            "text": " … ".join(" ".join(u[0] for u in us[a:b + 1]) for a, b in passages)}
+
+
+def _region(hit: dict) -> list[float] | None:
+    """The measured table / chart box of a hit, unless it is (nearly) the whole page: a scanned page is one big "figure", and marking it
+    would highlight the entire page instead of the evidence."""
+    b = hit.get("bbox")
+    data = store.load(hit["doc_id"]) if b else None
+    if not b or not data:
+        return None
+    pg = data["pages"][hit["page"] - 1]
+    if (b[2] - b[0]) * (b[3] - b[1]) >= 0.5 * pg["width"] * pg["height"]:
+        return None
+    return [round(v, 1) for v in b]
 
 
 def for_query(hit: dict, query: str) -> list[list[float]]:
@@ -176,7 +293,8 @@ def for_query(hit: dict, query: str) -> list[list[float]]:
         m = _match(us, source, hit["page"], want, 0.5 if len(want) > 1 else 1.0, loose=True)
         if m:
             return m["boxes"]
-    return [[round(v, 1) for v in hit["bbox"]]] if hit["kind"] in ("table", "figure") and hit.get("bbox") else []
+    box = _region(hit) if hit["kind"] in ("table", "figure") else None
+    return [box] if box else []
 
 
 def locate_line(doc_id: str, page: int, line: str) -> list[list[float]]:
@@ -346,30 +464,35 @@ def build_sources(hits: list[dict], answer: str, quotes: list, cited: list | Non
         found = attribute(answer, pages)
         basis = {(m["doc_id"], m["page"]): "match" for m in found}
     boxes = merge(found)
-    said = {}  # the words that were highlighted on each page, as written by the model or taken from the answer
+    said: dict = {}  # the words that were highlighted on each page, as written by the model or taken from the answer
     for m in found:
-        said.setdefault((m["doc_id"], m["page"]), m["sentence"])
+        said.setdefault((m["doc_id"], m["page"]), []).append(m["sentence"])
     cited_pages = {int(p) for p in (cited or []) if str(p).isdigit()}
 
     def entry(h: dict, bx: list, how: str | None) -> dict:
         return {"doc_id": h["doc_id"], "doc_name": h["doc_name"], "page": h["page"], "kind": h["kind"], "snippet": h["text"][:300],
                 "score": round(h.get("relevance", h.get("score", 0)), 3), "boxes": bx, "locate": how,
-                "quote": said.get((h["doc_id"], h["page"])),
+                "quote": " … ".join(said[(h["doc_id"], h["page"])])[:600] if (h["doc_id"], h["page"]) in said else None,
                 **({"side": side[h["doc_id"]]} if side and h["doc_id"] in side else {})}
 
     out, seen = [], set()
     for h in hits:
         key = (h["doc_id"], h["page"])
-        if key in seen or (cited_pages and key[1] not in cited_pages and key not in boxes):
+        # a retrieved page the answer didn't use is not a citation: once the answer is traced to text, only those pages (and the ones the model named) are listed
+        located_doc = any(k[0] == key[0] for k in boxes)  # a comparison still lists a document whose quote couldn't be located
+        if key in seen or ((cited_pages or boxes) and key not in boxes and key[1] not in cited_pages and (located_doc or not side)):
             continue
         seen.add(key)
         bx, how = boxes.get(key, []), basis.get(key)
-        if not bx and h["kind"] in ("table", "figure") and h.get("bbox") and (not cited_pages or key[1] in cited_pages):
-            bx, how = [[round(v, 1) for v in h["bbox"]]], "layout"  # the table / chart the model was shown
+        if not bx and h["kind"] == "figure" and (region := _region(h)):
+            bx, how = [region], "layout"  # the chart the model was shown is the source region itself; a whole table or a whole scanned page is not
         out.append(entry(h, bx, how))
     for m in found:  # a verified quote on a page retrieval didn't rank
         key = (m["doc_id"], m["page"])
         if key not in seen:
             seen.add(key)
             out.append(entry({"doc_id": m["doc_id"], "doc_name": names.get(m["doc_id"], ""), "page": m["page"], "kind": "text", "text": m["text"]}, boxes[key], basis[key]))
+    if boxes:  # the source that best matches the answer's opening sentence (its direct answer) comes first
+        head = set(_content(next(iter(sentences(answer)), "")))
+        out.sort(key=lambda s: -len(head & set(tokens(s["quote"] or ""))))
     return out or [entry(h, [], None) for h in hits[:1]]

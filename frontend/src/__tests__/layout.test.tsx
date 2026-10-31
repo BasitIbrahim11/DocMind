@@ -32,11 +32,11 @@ describe("navigation layout", () => {
     expect(within(nav).getByRole("link", { name: "Verify Claims" })).toBeInTheDocument();
   });
 
-  it("shows no backend, model or GPU details in the sidebar (they live in Settings)", () => {
+  it("shows no backend, model, GPU or storage details in the sidebar (they live in Settings)", () => {
     render(<Sidebar />);
     const nav = screen.getByRole("navigation", { name: "Main" });
     for (const t of [/backend/i, /gpu/i, /qwen/i, /ollama/i, /standing by|ready/i]) expect(within(nav).queryByText(t)).toBeNull();
-    expect(within(nav).getByText("Storage")).toBeInTheDocument(); // the account's own storage quota stays
+    expect(within(nav).queryByText(/storage/i)).toBeNull(); // storage moved to Settings → Storage
   });
 
   it("places Settings in the top bar's utility cluster, after Theme and Notifications", () => {

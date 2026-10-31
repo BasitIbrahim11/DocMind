@@ -182,3 +182,65 @@ export function TimelineArt({ className }: P) {
     </Scene>
   );
 }
+
+/** Search: pages with a highlighted passage under a magnifier, and page-number chips for the hits. */
+export function SearchArt({ className }: P) {
+  return (
+    <Scene className={className}>
+      <Shadow cx={184} cy={234} rx={132} />
+      <Sheet x={26} y={42} w={140} h={150} rot={-7}>
+        <rect x={40} y={58} width={50} height={8} rx={4} fill="url(#ia-blue)" /><Lines x={40} y={78} w={104} rows={5} gap={13} />
+        <rect x={38} y={102} width={92} height={10} rx={5} fill="#cfe0ff" />
+      </Sheet>
+      <Sheet x={96} y={64} w={150} h={146} rot={4}>
+        <rect x={112} y={80} width={56} height={8} rx={4} fill="url(#ia-violet)" /><Lines x={112} y={100} w={110} rows={6} gap={13} />
+        <rect x={110} y={126} width={100} height={10} rx={5} fill="#d9ccff" />
+      </Sheet>
+      <g filter="url(#ia-lift)"><circle cx={246} cy={118} r={48} fill="#fff" fillOpacity=".5" stroke="url(#ia-cyan)" strokeWidth="9" /><path d="M281 154l36 38" stroke="#3fbdf0" strokeWidth="13" strokeLinecap="round" /></g>
+      <path d="M212 96a40 40 0 0 1 28-18" stroke="#fff" strokeWidth="5" strokeLinecap="round" fill="none" opacity=".9" />
+      <rect x={216} y={108} width={62} height={10} rx={5} fill="#ffe28a" /><Lines x={216} y={128} w={52} rows={2} gap={12} /><Lines x={216} y={92} w={40} rows={1} />
+      <Tile x={296} y={48} w={44} h={26} fill="url(#ia-blue)" r={10} rot={7}><text x={318} y={66} fontSize="12" fontWeight="800" fill="#fff" textAnchor="middle">p. 4</text></Tile>
+      <Tile x={22} y={190} w={44} h={26} fill="url(#ia-teal)" r={10} rot={-7}><text x={44} y={208} fontSize="12" fontWeight="800" fill="#fff" textAnchor="middle">p. 12</text></Tile>
+      <Spark x={196} y={44} s={8} fill="#9cc3ff" /><Spark x={338} y={120} s={6} fill="#c3b3ff" /><Spark x={30} y={30} s={6} fill="#a7f5e6" />
+    </Scene>
+  );
+}
+
+/** Privacy Scan: a document with redacted lines behind a shield and lock, with a hidden-eye badge. */
+export function PrivacyArt({ className }: P) {
+  return (
+    <Scene className={className}>
+      <Shadow cx={184} cy={234} rx={130} />
+      <Sheet x={30} y={40} w={150} h={170} rot={-5}>
+        <rect x={46} y={58} width={54} height={8} rx={4} fill="url(#ia-lav)" />
+        <Lines x={46} y={78} w={112} rows={2} gap={13} />
+        <rect x={44} y={106} width={104} height={11} rx={5.5} fill="#6b6fa8" /><rect x={44} y={126} width={78} height={11} rx={5.5} fill="#6b6fa8" />
+        <Lines x={46} y={150} w={110} rows={3} gap={13} />
+      </Sheet>
+      <g filter="url(#ia-lift)"><path d="M250 50l60 20v46c0 38-24 60-60 76-36-16-60-38-60-76V70z" fill="url(#ia-violet)" /><path d="M250 50l60 20v46c0 38-24 60-60 76z" fill="#fff" opacity=".16" /></g>
+      <rect x={229} y={110} width={42} height={34} rx={9} fill="#fff" /><path d="M237 110v-9a13 13 0 0 1 26 0v9" stroke="#fff" strokeWidth="7" fill="none" strokeLinecap="round" />
+      <circle cx={250} cy={125} r={5.5} fill="#8b6cf0" /><rect x={248} y={127} width={4} height={10} rx={2} fill="#8b6cf0" />
+      <Tile x={156} y={170} w={52} h={40} fill="url(#ia-teal)" r={13} rot={-6}><path d="M166 190c6-9 14-13 16-13s10 4 16 13c-6 9-14 13-16 13s-10-4-16-13z" stroke="#fff" strokeWidth="3" fill="none" /><circle cx={182} cy={190} r={4} fill="#fff" /><path d="M168 202l28-24" stroke="#fff" strokeWidth="3.4" strokeLinecap="round" /></Tile>
+      <Tile x={296} y={170} w={42} h={30} fill="url(#ia-blue)" r={10} rot={6}><text x={317} y={191} fontSize="14" fontWeight="800" fill="#fff" textAnchor="middle">••••</text></Tile>
+      <Spark x={322} y={50} s={8} fill="#c3b3ff" /><Spark x={30} y={26} s={6} fill="#9cc3ff" /><Spark x={206} y={42} s={6} fill="#a7f5e6" />
+    </Scene>
+  );
+}
+
+/** Dashboard: KPI tiles, a bar chart and a donut on one floating board, with an AI orb. */
+export function DashboardArt({ className }: P) {
+  return (
+    <Scene className={className}>
+      <Shadow cx={184} cy={234} rx={140} />
+      <Sheet x={26} y={36} w={232} h={170} rot={-3}>
+        {["url(#ia-violet)", "url(#ia-teal)", "url(#ia-blue)"].map((f, i) => <Tile key={i} x={42 + i * 72} y={52} w={62} h={36} fill={f} r={10}><rect x={50 + i * 72} y={62} width={28} height={6} rx={3} fill="#fff" opacity=".9" /><rect x={50 + i * 72} y={74} width={40} height={7} rx={3.5} fill="#fff" opacity=".6" /></Tile>)}
+        {[28, 46, 36, 62, 50, 74].map((h, i) => <rect key={i} x={46 + i * 20} y={192 - h} width={13} height={h} rx={5} fill={["url(#ia-lav)", "url(#ia-blue)", "url(#ia-lav)", "url(#ia-violet)", "url(#ia-lav)", "url(#ia-blue)"][i]} />)}
+        <rect x={42} y={194} width={118} height={3} rx={1.5} fill="#d7ddf7" />
+        <g transform="rotate(-90 214 150)"><circle cx={214} cy={150} r={26} fill="none" stroke="#e4e8fb" strokeWidth="12" /><circle cx={214} cy={150} r={26} fill="none" stroke="#8b6cf0" strokeWidth="12" strokeDasharray="70 200" /><circle cx={214} cy={150} r={26} fill="none" stroke="#4fd1c5" strokeWidth="12" strokeDasharray="44 200" strokeDashoffset="-70" /><circle cx={214} cy={150} r={26} fill="none" stroke="#7fb2ff" strokeWidth="12" strokeDasharray="30 200" strokeDashoffset="-114" /></g>
+      </Sheet>
+      <Orb cx={296} cy={80} r={36} fill="url(#ia-orb-blue)" />
+      <Sheet x={250} y={134} w={92} h={70} rot={5}><Lines x={262} y={148} w={64} rows={2} gap={12} /><path d="M260 190l16-14 14 8 18-18" stroke="#4f8dfd" strokeWidth="3" fill="none" strokeLinecap="round" strokeLinejoin="round" /></Sheet>
+      <Spark x={262} y={40} s={9} fill="#9cc3ff" /><Spark x={338} y={36} s={7} fill="#c3b3ff" /><Spark x={24} y={26} s={6} fill="#a7f5e6" />
+    </Scene>
+  );
+}

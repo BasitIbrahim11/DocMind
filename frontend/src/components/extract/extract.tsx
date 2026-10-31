@@ -46,6 +46,7 @@ function JsonLine({ text }: { text: string }) {
   return <>{lone[1]}{val(lone[2])}</>;
 }
 
+/** "Ask about this document": a full-width card — starters or the conversation above, the question bar below, answer length at the top right. */
 function DocAsk({ docId, docName }: { docId: string; docName?: string }) {
   const { prefs, setPrefs } = useWorkspace();
   const [q, setQ] = useState("");
@@ -55,14 +56,14 @@ function DocAsk({ docId, docName }: { docId: string; docName?: string }) {
   const send = (t: string) => { setQ(""); void chat.send(t); };
   const starters = ["What is the total amount?", "Who is the vendor or sender?", "When is payment due?", "Summarize the key points"];
   return (
-    <Card><CardContent className="space-y-4">
+    <Card className="w-full"><CardContent className="space-y-4">
       <SectionHead icon={Sparkles} title="Ask about this document" description={on ? `Ask anything about ${docName}` : "Select a document to ask questions about it"} action={<LengthControl label="Answer length" value={prefs.answer_length} onChange={(v) => void setPrefs({ answer_length: v })} />} />
       {chat.msgs.length === 0 ? (
-        <div className="grid gap-2 sm:grid-cols-2">{starters.map((t) => <button key={t} disabled={!on} onClick={() => send(t)} className="rounded-lg border px-4 py-2.5 text-left text-sm font-medium transition-colors hover:border-primary/50 hover:bg-primary-soft disabled:opacity-50">{t}</button>)}</div>
-      ) : <div className="max-h-[420px] overflow-y-auto pr-1"><Thread msgs={chat.msgs} busy={chat.busy} onFollow={send} /></div>}
-      <form className="flex gap-2" onSubmit={(e) => { e.preventDefault(); if (q.trim()) send(q); }}>
-        <Input value={q} disabled={!on} onChange={(e) => setQ(e.target.value)} placeholder={on ? "Ask a question about this document…" : "Select a document first"} />
-        <Button disabled={chat.busy || !on || !q.trim()}>Ask</Button>
+        <div className="grid gap-2.5 sm:grid-cols-2 xl:grid-cols-4">{starters.map((t) => <button key={t} disabled={!on} onClick={() => send(t)} className="rounded-xl border px-4 py-3 text-left text-sm font-medium transition-colors hover:border-primary/50 hover:bg-primary-soft disabled:opacity-50">{t}</button>)}</div>
+      ) : <div className="max-h-[520px] w-full overflow-y-auto pr-1"><Thread msgs={chat.msgs} busy={chat.busy} onFollow={send} /></div>}
+      <form className="flex w-full flex-col gap-2 sm:flex-row" onSubmit={(e) => { e.preventDefault(); if (q.trim()) send(q); }}>
+        <Input className="h-11 flex-1" value={q} disabled={!on} onChange={(e) => setQ(e.target.value)} placeholder={on ? "Ask a question about this document…" : "Select a document first"} aria-label="Ask a question about this document" />
+        <Button className="h-11 px-8" disabled={chat.busy || !on || !q.trim()}>Ask</Button>
       </form>
     </CardContent></Card>
   );
@@ -114,7 +115,7 @@ export function Extract() {
   };
 
   return (
-    <Page icon={Braces} tint="green" hue="teal" eyebrow="Extract" art={<ExtractArt className="w-full" />} title="Documents in. Structured data out."
+    <Page icon={Braces} tint="green" hue="teal" eyebrow="Extract" width="max-w-[1800px]" art={<ExtractArt className="w-full" />} title="Documents in. Structured data out."
       description="Turn invoices, receipts, contracts, résumés and scanned forms into validated JSON — with arithmetic checks, per-field confidence, one-click export and an Evidence button to where each value is printed.">
       <SectionCard icon={Sparkles} title="What to extract" description="Choose a document and a schema.">
         <div className="flex max-w-3xl flex-col gap-3">
@@ -151,7 +152,6 @@ export function Extract() {
                 : <div className="flex h-[190px] flex-col items-center justify-center gap-2 text-slate-500">{busy ? <><span className="h-5 w-5 animate-spin rounded-full border-2 border-slate-600 border-t-slate-300" />Extracting…</> : <><Braces className="h-6 w-6" /><b className="text-sm font-semibold">{doc ? "No data extracted" : "Select a document to preview its extracted JSON"}</b></>}</div>}
             </div>
           </CardContent></Card>
-          <DocAsk docId={doc ? target : ""} docName={doc?.name} />
         </div>
 
         <Card><CardContent className="space-y-4">
@@ -193,6 +193,8 @@ export function Extract() {
           ) : <ul className="space-y-3" aria-hidden>{Array.from({ length: 8 }, (_, n) => <li key={n} className="flex items-center gap-3"><div className="skeleton h-8 w-8" /><div className="skeleton h-3 w-28" /><div className="skeleton ml-auto h-3 w-32" /></li>)}</ul>}
         </CardContent></Card>
       </div>
+
+      <DocAsk docId={doc ? target : ""} docName={doc?.name} />
     </Page>
   );
 }

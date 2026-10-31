@@ -30,6 +30,20 @@ type Msg = { ok?: boolean; text: string } | null;
 const Notice = ({ m }: { m: Msg }) => m && <div role={m.ok ? "status" : "alert"} className={cn("rounded-lg border px-3.5 py-2.5 text-sm font-medium", m.ok ? "border-success/30 bg-success-soft text-success" : "border-destructive/30 bg-destructive-soft text-destructive")}>{m.text}</div>;
 const msg = (e: unknown): Msg => ({ text: e instanceof Error ? e.message : "Something went wrong" });
 
+/** One fact or shortcut of the account, in the same tile in the Profile and Security cards so both read as a pair. */
+function InfoTile({ icon: Icon, tint, title, badge, sub, onClick, expanded }: { icon: typeof Lock; tint: string; title: string; badge?: React.ReactNode; sub?: React.ReactNode; onClick?: () => void; expanded?: boolean }) {
+  const body = (
+    <>
+      <i className={cn("grid h-11 w-11 shrink-0 place-items-center rounded-xl", tint)}><Icon className="h-5 w-5" /></i>
+      <div className="min-w-0 space-y-1"><b className="block text-sm">{title}</b>{badge}{sub && <small className="block truncate text-xs text-muted-foreground">{sub}</small>}</div>
+    </>
+  );
+  const box = "flex min-h-[88px] items-center gap-3.5 rounded-xl border bg-card p-4 text-left";
+  return onClick
+    ? <button onClick={onClick} aria-expanded={expanded} className={cn(box, "transition-all hover:-translate-y-0.5 hover:border-primary/40 hover:shadow-card")}>{body}</button>
+    : <div className={box}>{body}</div>;
+}
+
 function PwField({ id, label, value, onChange, auto, min }: { id: string; label: string; value: string; onChange: (v: string) => void; auto: string; min?: number }) {
   const [show, setShow] = useState(false);
   return (
@@ -50,7 +64,7 @@ function Profile({ user, onChanged }: { user: User; onChanged: () => Promise<voi
     setBusy(false);
   };
   return (
-    <Card><CardContent className="space-y-5">
+    <Card className="h-full"><CardContent className="flex h-full flex-col gap-5">
       <SectionHead icon={UserIcon} title="Profile overview" description="Your account information and role details." action={!edit && <Button variant="secondary" size="sm" onClick={() => { setName(user.name || ""); setM(null); setEdit(true); }}><Pencil />Edit profile</Button>} />
       {edit ? (
         <form className="max-w-md space-y-3" onSubmit={save}>
@@ -59,14 +73,18 @@ function Profile({ user, onChanged }: { user: User; onChanged: () => Promise<voi
           <div className="flex gap-2"><Button disabled={busy}>{busy ? "Saving…" : "Save changes"}</Button><Button type="button" variant="ghost" onClick={() => setEdit(false)}>Cancel</Button></div>
         </form>
       ) : (
-        <div className="flex flex-wrap items-center gap-6">
-          <span className="grid h-[72px] w-[72px] place-items-center rounded-full bg-gradient-to-br from-primary to-violet-400 text-2xl font-extrabold text-white shadow-glow">{initials(user)}</span>
-          <div className="min-w-0"><h3 className="truncate text-xl font-extrabold">{user.name || user.email}</h3><p className="truncate text-sm text-muted-foreground">{user.email}</p><Badge variant={user.role === "admin" ? "primary" : "default"} className="mt-1.5">{user.role === "admin" ? "Administrator" : "User"}</Badge></div>
-          <div className="ml-auto grid gap-3 text-sm sm:grid-cols-2">
-            <div className="flex items-center gap-3"><i className="grid h-10 w-10 place-items-center rounded-lg bg-primary-soft text-primary"><Calendar className="h-5 w-5" /></i><span className="text-muted-foreground">Member since<b className="block text-foreground">{day(user.created_at)}</b></span></div>
-            <div className="flex items-center gap-3"><i className="grid h-10 w-10 place-items-center rounded-lg bg-success-soft text-success"><ShieldCheck className="h-5 w-5" /></i><span className="text-muted-foreground">Account status<b className="block text-success">Active</b></span></div>
+        <>
+          <div className="flex items-center gap-5">
+            <span className="grid h-[72px] w-[72px] shrink-0 place-items-center rounded-full bg-gradient-to-br from-primary to-violet-400 text-2xl font-extrabold text-white shadow-glow">{initials(user)}</span>
+            <div className="min-w-0"><h3 className="truncate text-xl font-extrabold">{user.name || user.email}</h3><p className="truncate text-sm text-muted-foreground">{user.email}</p></div>
           </div>
-        </div>
+          <div className="mt-auto grid gap-3 sm:grid-cols-2">
+            <InfoTile icon={Calendar} tint="bg-primary-soft text-primary" title="Member since" sub={day(user.created_at)} />
+            <InfoTile icon={ShieldCheck} tint="bg-success-soft text-success" title="Account status" badge={<Badge variant="success">Active</Badge>} />
+            <InfoTile icon={UserIcon} tint="bg-info-soft text-info" title="Role" badge={<Badge variant={user.role === "admin" ? "primary" : "default"}>{user.role === "admin" ? "Administrator" : "User"}</Badge>} />
+            <InfoTile icon={Smartphone} tint="bg-orange-500/12 text-orange-500" title="Two-factor sign-in" badge={<Badge variant={user.totp_enabled ? "success" : "warning"}>{user.totp_enabled ? "On" : "Off"}</Badge>} />
+          </div>
+        </>
       )}
     </CardContent></Card>
   );
@@ -106,13 +124,10 @@ function Security({ user, recoveryLeft, sessions, activity, jump, onPasswordChan
     [Clock, "bg-violet-500/12 text-violet-500", "Recent security events", <Badge key="e" variant="info">{activity?.length ?? 0} recent</Badge>, "View your account activity", "ac-act"],
   ];
   return (
-    <Card><CardContent className="space-y-4">
+    <Card className="h-full"><CardContent className="flex h-full flex-col gap-5">
       <SectionHead icon={ShieldCheck} tint="green" title="Account security" description="Overview of your security settings and account activity." />
-      <div className="grid gap-3 sm:grid-cols-2">{tiles.map(([Icon, tint, t, badge, sub, id]) => (
-        <button key={t} onClick={() => (id === "ac-pass" ? setPw(!pw) : jump(id))} aria-expanded={id === "ac-pass" ? pw : undefined} className="flex items-center gap-3.5 rounded-xl border bg-card p-4 text-left transition-all hover:-translate-y-0.5 hover:border-primary/40 hover:shadow-card">
-          <i className={cn("grid h-11 w-11 shrink-0 place-items-center rounded-xl", tint)}><Icon className="h-5 w-5" /></i>
-          <div className="min-w-0 space-y-1"><b className="block text-sm">{t}</b>{badge}<small className="block truncate text-xs text-muted-foreground">{sub}</small></div>
-        </button>))}</div>
+      <div className="grid flex-1 auto-rows-fr gap-3 sm:grid-cols-2">{tiles.map(([Icon, tint, t, badge, sub, id]) => (
+        <InfoTile key={t} icon={Icon} tint={tint} title={t} badge={badge} sub={sub} onClick={() => (id === "ac-pass" ? setPw(!pw) : jump(id))} expanded={id === "ac-pass" ? pw : undefined} />))}</div>
       {pw && <ChangePassword onDone={onPasswordChanged} />}
     </CardContent></Card>
   );
@@ -124,7 +139,7 @@ function Devices({ sessions, reload, openSignal }: { sessions: SessionInfo[] | n
   useEffect(() => { if (openSignal) setManage(true); }, [openSignal]);
   const others = async () => { try { await del("/auth/sessions"); setM({ ok: true, text: "Signed out of all other devices." }); reload(); } catch (ex) { setM(msg(ex)); } };
   return (
-    <Card id="ac-dev"><CardContent className="space-y-4">
+    <Card id="ac-dev" className="h-full"><CardContent className="flex h-full flex-col gap-4">
       <SectionHead icon={Laptop} tint="blue" title="Signed-in devices" description="These are the devices currently signed in to your account." action={<Button variant="secondary" size="sm" onClick={() => setManage(!manage)}>Manage devices</Button>} />
       {manage && <div className="flex flex-wrap items-center justify-between gap-3 rounded-lg bg-muted/50 px-4 py-3 text-sm"><span>{sessions && sessions.length > 1 ? "Sign out everywhere except this device." : "This is your only signed-in device."}</span><Button variant="outlineDestructive" size="sm" disabled={!(sessions && sessions.length > 1)} onClick={others}>Sign out other devices</Button></div>}
       <Notice m={m} />
@@ -142,7 +157,7 @@ function Activity({ activity }: { activity: AuditEntry[] | null }) {
   const [all, setAll] = useState(false);
   const list = activity ? (all ? activity : activity.slice(0, 4)) : null;
   return (
-    <Card id="ac-act"><CardContent className="space-y-4">
+    <Card id="ac-act" className="h-full"><CardContent className="flex h-full flex-col gap-4">
       <SectionHead icon={Clock} tint="purple" title="Recent security activity" description="The latest activity on your account." action={(activity?.length ?? 0) > 4 && <Button variant="secondary" size="sm" onClick={() => setAll(!all)}>{all ? "Show less" : "View all"}</Button>} />
       {!list ? <p className="text-sm text-muted-foreground">Loading…</p> : list.length === 0 ? <p className="text-sm text-muted-foreground">Nothing yet.</p> : (
         <ul className="space-y-3 border-l-2 pl-4">{list.map((a, i) => <li key={i} className="relative flex items-start justify-between gap-3"><i className="absolute -left-[22px] top-1.5 h-2.5 w-2.5 rounded-full bg-primary ring-4 ring-card" /><div><b className="block text-sm">{EVENTS[a.event] || a.event}</b><small className="text-xs text-muted-foreground">{a.ip}</small></div><time className="shrink-0 text-xs text-muted-foreground">{when(a.ts)}</time></li>)}</ul>
@@ -170,7 +185,7 @@ function TwoFactor({ user, recoveryLeft, onChanged }: { user: User; recoveryLeft
     a.download = "docmind-recovery-codes.txt"; a.click(); URL.revokeObjectURL(a.href);
   };
   return (
-    <Card id="ac-2fa"><CardContent className="space-y-4">
+    <Card id="ac-2fa" className="h-full"><CardContent className="flex h-full flex-col gap-4">
       <SectionHead icon={ShieldCheck} tint="orange" title="Two-factor authentication" description="Require a code from an authenticator app in addition to your password." action={<Badge variant={user.totp_enabled ? "success" : "warning"}>{user.totp_enabled ? "On" : "Off"}</Badge>} />
       {step === "idle" && (
         <div className="flex flex-wrap items-center gap-4 rounded-xl bg-muted/50 p-4">
@@ -213,7 +228,7 @@ function Danger({ user, onDeleted }: { user: User; onDeleted: () => void }) {
     try { await post("/auth/account/delete", { password, code: user.totp_enabled ? code : null }); onDeleted(); } catch (ex) { setM(msg(ex)); setBusy(false); }
   };
   return (
-    <Card className="border-destructive/30"><CardContent className="space-y-4">
+    <Card className="h-full border-destructive/30"><CardContent className="flex h-full flex-col gap-4">
       <SectionHead icon={AlertTriangle} tint="red" title="Danger zone" description="Permanently delete your account and all associated data." />
       {!open ? (
         <div className="flex flex-wrap items-center gap-4 rounded-xl bg-destructive-soft p-4"><i className="grid h-12 w-12 place-items-center rounded-xl bg-destructive/15 text-destructive"><Trash2 className="h-6 w-6" /></i>
@@ -241,14 +256,14 @@ export function Account() {
   useEffect(() => { void loadSessions(); void loadActivity(); }, []);
   const jump = (id: string) => { if (id === "ac-dev") setManage((n) => n + 1); document.getElementById(id)?.scrollIntoView({ behavior: "smooth", block: "center" }); };
   return (
-    <Page icon={UserIcon} title="Account" description="Your profile, password, two-factor authentication and signed-in devices." width="max-w-6xl">
+    <Page icon={UserIcon} title="Account" description="Your profile, password, two-factor authentication and signed-in devices." width="max-w-7xl">
       <div ref={root} className="space-y-5">
-      <div className="grid items-start gap-5 xl:grid-cols-[1.1fr_1fr]">
-        <Profile user={user!} onChanged={reload} />
-        <Security user={user!} recoveryLeft={recoveryLeft} sessions={sessions} activity={activity} jump={jump} onPasswordChanged={() => { void loadActivity(); void loadSessions(); }} />
-      </div>
-      <div className="grid items-start gap-5 xl:grid-cols-2"><Devices sessions={sessions} reload={loadSessions} openSignal={manage} /><Activity activity={activity} /></div>
-      <div className="grid items-start gap-5 xl:grid-cols-2"><TwoFactor user={user!} recoveryLeft={recoveryLeft} onChanged={() => { void reload(); void loadActivity(); }} /><Danger user={user!} onDeleted={endSession} /></div>
+        <div className="grid items-stretch gap-5 xl:grid-cols-2">
+          <Profile user={user!} onChanged={reload} />
+          <Security user={user!} recoveryLeft={recoveryLeft} sessions={sessions} activity={activity} jump={jump} onPasswordChanged={() => { void loadActivity(); void loadSessions(); }} />
+        </div>
+        <div className="grid items-stretch gap-5 xl:grid-cols-2"><Devices sessions={sessions} reload={loadSessions} openSignal={manage} /><Activity activity={activity} /></div>
+        <div className="grid items-stretch gap-5 xl:grid-cols-2"><TwoFactor user={user!} recoveryLeft={recoveryLeft} onChanged={() => { void reload(); void loadActivity(); }} /><Danger user={user!} onDeleted={endSession} /></div>
       </div>
     </Page>
   );

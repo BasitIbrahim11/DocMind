@@ -1,6 +1,6 @@
 "use client";
 import { useEffect, useState } from "react";
-import { Bell, Clock, Cpu, Globe, Grid3x3, Home, LayoutList, List, Moon, Palette, Quote, RefreshCw, Server, Settings as SettingsIcon, ShieldCheck, Sparkles, Sun, Info } from "lucide-react";
+import { Bell, Clock, Cpu, Globe, Grid3x3, Home, LayoutList, List, Moon, Palette, Quote, RefreshCw, HardDrive, Server, Settings as SettingsIcon, ShieldCheck, Sparkles, Sun, Info } from "lucide-react";
 import { useConfirm } from "@/components/shared/confirm";
 import { LengthControl } from "@/components/shared/length-control";
 import { ModelSummary } from "@/components/shared/model-status";
@@ -19,6 +19,8 @@ import { useSession } from "@/providers/session-provider";
 import { useWorkspace } from "@/providers/workspace-provider";
 import { Page } from "@/components/shared/page";
 import { ModelPanel, ProcessingPanel } from "./model-panel";
+import { ResourcePanel } from "./resource-panel";
+import { StoragePanel } from "./storage-panel";
 import { BackendPanel } from "./system-panel";
 
 const LANDING = [["dashboard", "Dashboard"], ["documents", "Documents"], ["search", "Search"], ["insights", "Insights"], ["ask", "Ask & Reason"], ["visuals", "Visual Intelligence"], ["extract", "Extract"], ["compare", "Compare"], ["verify", "Verify Claims"], ["timeline", "Timeline"], ["privacy", "Privacy Scan"]] as const;
@@ -46,7 +48,7 @@ function Segmented<T extends string>({ value, options, onChange }: { value: T; o
   return <div className="flex rounded-lg border p-0.5" role="group">{options.map(([v, l, Icon]) => <button key={v} type="button" aria-pressed={value === v} onClick={() => onChange(v)} className={cn("flex items-center gap-1.5 rounded-md px-3 py-1.5 text-[13px] font-semibold transition-colors", value === v ? "bg-primary text-primary-foreground" : "text-muted-foreground hover:bg-accent")}><Icon className="h-4 w-4" />{l}</button>)}</div>;
 }
 
-const TABS = [["general", "General", SettingsIcon], ["appearance", "Appearance", Palette], ["models", "AI Models", Cpu], ["system", "System", Server]] as const;
+const TABS = [["general", "General", SettingsIcon], ["appearance", "Appearance", Palette], ["models", "AI Models", Cpu], ["storage", "Storage", HardDrive], ["system", "System", Server]] as const;
 type TabKey = (typeof TABS)[number][0];
 const fromHash = (admin: boolean): TabKey => {
   const h = typeof window === "undefined" ? "" : window.location.hash.slice(1);
@@ -59,7 +61,12 @@ export function Settings() {
   const { prefs: d, setPrefs, refresh, status } = useWorkspace();
   const admin = user?.role === "admin";
   const [tab, setTab] = useState<TabKey>("general");
-  useEffect(() => { setTab(fromHash(admin)); }, [admin]);
+  useEffect(() => { // a deep link (#models, #storage) opens its category, also when it is followed while Settings is already open
+    const open = () => setTab(fromHash(admin));
+    open();
+    window.addEventListener("hashchange", open);
+    return () => window.removeEventListener("hashchange", open);
+  }, [admin]);
   const pick = (t: string) => { setTab(t as TabKey); try { window.history.replaceState(null, "", `#${t}`); } catch { /* ignore */ } };
   const confirm = useConfirm();
   const [state, setState] = useState<"idle" | "saving" | "saved">("idle");
@@ -141,8 +148,11 @@ export function Settings() {
             {status?.llm ? <ModelSummary m={status.llm} /> : <p className="text-sm text-muted-foreground">Checking the model…</p>}
             {!admin && <p className="flex gap-2 rounded-lg bg-muted px-3.5 py-2.5 text-[13px] text-muted-foreground"><Info className="mt-0.5 h-4 w-4 shrink-0 text-primary" />Switching or loading models is done by an administrator.</p>}
           </SectionCard>
+          <ResourcePanel />
           {admin && <ModelPanel />}
         </TabsContent>
+
+        <TabsContent value="storage"><StoragePanel /></TabsContent>
 
         {admin && <TabsContent value="system" className="space-y-5"><BackendPanel /><ProcessingPanel /></TabsContent>}
       </Tabs>

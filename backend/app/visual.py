@@ -70,7 +70,7 @@ def crop_png(doc_id: str, source: str, page: int, bbox, dpi: int = 160) -> bytes
         # Grow the crop to include short words within a label's reach so the model sees every printed value.
         reach = fitz.Rect(box.x0 - LABEL_REACH, box.y0 - LABEL_REACH, box.x1 + LABEL_REACH, box.y1 + LABEL_REACH)
         for w in p.get_text("words"):
-            wr = fitz.Rect(w[:4])
+            wr = fitz.Rect(w[:4]) * p.rotation_matrix  # the box is in the page as displayed; words are measured unrotated
             if len(w[4]) <= 12 and reach.intersects(wr) and not box.contains(wr):
                 box.include_rect(wr)
         r = fitz.Rect(box.x0 - 6, box.y0 - 6, box.x1 + 6, box.y1 + 6).intersect(p.rect)

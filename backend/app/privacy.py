@@ -5,7 +5,7 @@ import re
 
 import pymupdf as fitz
 
-from . import config, llm, store
+from . import config, evidence, llm, store
 
 # kind -> (label, severity, pattern)
 DETECTORS = {
@@ -89,6 +89,8 @@ def scan(doc_id: str, use_model: bool = True) -> dict:
     items = sorted(({**g, "preview": _mask(g["value"])} for g in groups.values()), key=lambda g: (-SEVERITY[g["severity"]], g["kind"]))
     for g in items:
         g.pop("page", None)
+        # where the value is printed on each page it was found on (a page where it can't be pinned down simply has no entry)
+        g["boxes"] = {str(pg): m["boxes"] for pg in g["pages"][:12] if (m := evidence.locate(doc_id, pg, g["value"]))}
     score = min(100, sum(SEVERITY[g["severity"]] * 8 for g in items))
     res = {"items": items, "total": sum(g["count"] for g in items),
            "by_kind": {k: sum(1 for g in items if g["kind"] == k) for k in sorted({g["kind"] for g in items})},

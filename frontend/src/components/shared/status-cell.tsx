@@ -33,7 +33,7 @@ export function StatusCell({ d }: { d: DocRow }) {
   if (d.enrich_pending) return (
     <div className="space-y-1">
       <Badge variant="success">Ready</Badge>
-      <small className="block text-xs text-muted-foreground" title="Search, Q&A and extraction already work. The AI summary and figure analysis start as soon as the model is available.">AI analysis pending</small>
+      <small className="block text-xs text-muted-foreground" title="Search, Q&A and extraction already work. The AI summary and figure analysis start as soon as the model is available.">Analysis pending</small>
     </div>
   );
   return <Badge variant="success">Ready</Badge>;

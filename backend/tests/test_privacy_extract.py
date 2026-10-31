@@ -1,7 +1,7 @@
 """Privacy scan + redaction and structured extraction (no model required)."""
 import pymupdf
 
-from app import extract, privacy, store
+from app import config, extract, privacy, store
 from conftest import make_pdf
 
 
@@ -27,6 +27,10 @@ def test_scan_reports_risk_and_hides_nothing_on_disk_but_masks_publicly(client, 
     assert all("value" not in i for i in res["items"])  # raw values never leave the server
     assert "123-45-6789" not in r.text and "jane.doe@example.com" not in r.text
     assert client.get(f"/api/documents/{doc['id']}/privacy").json()["total"] == res["total"]
+    email = next(i for i in res["items"] if i["kind"] == "email")  # each value is located on the page where it is printed
+    page = str(email["pages"][0])
+    d = pymupdf.open(config.DATA_DIR / doc["id"] / store.get_meta(doc["id"])["source"])
+    assert "jane.doe@example.com" in d[int(page) - 1].get_text("text", clip=pymupdf.Rect(email["boxes"][page][0])).strip()
 
 
 def test_redacted_pdf_no_longer_contains_the_sensitive_text(client, doc):

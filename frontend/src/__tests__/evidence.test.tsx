@@ -40,8 +40,9 @@ describe("evidence viewer", () => {
   });
 
   it("says so, instead of guessing, when a citation has no exact location", async () => {
-    render(<EvidenceViewer items={[item({ boxes: [] })]} index={0} onClose={() => {}} />);
+    render(<EvidenceViewer items={[item({ boxes: [], quote: "Revenue was $120 million in 2022" })]} index={0} onClose={() => {}} />);
     expect(await screen.findByText(/Exact location unavailable/)).toBeInTheDocument();
+    expect(screen.getAllByText("Revenue was $120 million in 2022").length).toBeGreaterThan(0); // the verified passage is shown instead
     expect(boxes()).toHaveLength(0);
   });
 
