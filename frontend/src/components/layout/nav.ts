@@ -1,6 +1,6 @@
 import { ArrowLeftRight, BadgeCheck, BarChart3, Braces, CalendarClock, FolderOpen, LayoutDashboard, MessageSquareText, Search, Settings, ShieldCheck, Sparkles, User, type LucideIcon } from "lucide-react";
 
-export interface NavItem { href: string; label: string; icon: LucideIcon; subtitle: string; group: "workspace" | "intelligence" | "tools" }
+interface NavItem { href: string; label: string; icon: LucideIcon; subtitle: string; group: "workspace" | "intelligence" | "tools" }
 
 /** The sidebar. Settings and Account are utilities (top bar / user menu), not destinations in this list. */
 export const NAV: NavItem[] = [

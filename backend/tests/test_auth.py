@@ -577,7 +577,7 @@ if __name__ == "__main__":
             try:
                 fn()
                 print(f"PASS  {name}")
-            except Exception as e:  # noqa
+            except Exception as e:
                 failed += 1
                 print(f"FAIL  {name}: {type(e).__name__}: {e}")
     print("\nall passed" if not failed else f"\n{failed} failed")

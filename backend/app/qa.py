@@ -34,14 +34,14 @@ def _is_calculation(expr: str) -> bool:
     return bool(re.search(r"\d\s*[-+*/%^]\s*[\d(]|\)\s*[-+*/%^]", expr))
 
 
-def _numbers(t: str) -> set[str]:
+def numbers(t: str) -> set[str]:
     return {n.replace(",", "").rstrip(".") for n in re.findall(r"\d[\d,]*\.?\d*", t)}
 
 
 def grounding(answer: str, context: str) -> float:
     """Fraction of the answer's content words/numbers supported by the retrieved evidence (0..1)."""
-    ctx = set(embeddings.keywords(context)) | _numbers(context)
-    toks = [w for w in embeddings.keywords(answer)] + list(_numbers(answer))
+    ctx = set(embeddings.keywords(context)) | numbers(context)
+    toks = [w for w in embeddings.keywords(answer)] + list(numbers(answer))
     if not toks:
         return 0.0
     return sum(1 for t in toks if t in ctx) / len(toks)
@@ -115,7 +115,21 @@ def _fit_length(data: dict, length: str, ask) -> dict:
     return data
 
 
-def _refusal(hits: list[dict], mode: str) -> dict:
+def _with_calculation(answer: str, data: dict) -> tuple[str, dict | None]:
+    """The model's `expression` evaluated safely (and shown when it is a real calculation), plus its note about what it saw in the images."""
+    calc = None
+    if data.get("expression"):
+        v = safe_eval(str(data["expression"]))
+        if v is not None:
+            calc = {"expression": data["expression"], "result": round(v, 6)}
+            if _is_calculation(str(data["expression"])):  # a bare number is not a calculation worth showing
+                answer += f"\n\nComputed: {data['expression']} = {round(v, 4)}"
+    if data.get("visual_evidence"):
+        answer += f"\n\nVisual evidence: {data['visual_evidence']}"
+    return answer, calc
+
+
+def _refusal(mode: str) -> dict:
     return {"answer": NO_INFO, "grounded": False, "confidence": 0.0, "sources": [], "calculation": None, "mode": mode}
 
 
@@ -123,7 +137,7 @@ def _ask_extractive(question: str, doc_ids: list[str], k: int = 6, length: str =
     L = LENGTHS[length]
     hits = _rerank(question, store.retrieve(question, doc_ids, k + 4))[:k]
     if not hits or hits[0]["relevance"] < config.MIN_EVIDENCE:
-        return _refusal(hits, "refusal")
+        return _refusal("refusal")
 
     ctx = "\n\n".join(f"[{h['doc_name']} | page {h['page']} | {h['kind']}]\n{h['text']}" for h in hits)
     answer, calc, mode, cited, quotes = None, None, "extractive", None, []
@@ -144,18 +158,11 @@ def _ask_extractive(question: str, doc_ids: list[str], k: int = 6, length: str =
             data = _fit_length(data, length, call)
         if data:
             if data.get("answerable") is False:
-                return _refusal(hits, "vlm")
+                return _refusal("vlm")
             answer = str(data.get("answer", "")).strip()
             mode = "vlm" if imgs else "llm"
             cited, quotes = data.get("pages"), data.get("evidence")
-            if data.get("expression"):
-                v = safe_eval(str(data["expression"]))
-                if v is not None:
-                    calc = {"expression": data["expression"], "result": round(v, 6)}
-                    if _is_calculation(str(data["expression"])):  # a bare number is not a calculation worth showing
-                        answer += f"\n\nComputed: {data['expression']} = {round(v, 4)}"
-            if data.get("visual_evidence"):
-                answer += f"\n\nVisual evidence: {data['visual_evidence']}"
+            answer, calc = _with_calculation(answer, data)
     if not answer:
         answer = _extractive(question, hits, L["sentences"])
 
@@ -237,15 +244,7 @@ def _reason(question: str, doc_ids: list[str], hits: list[dict], history: list[d
         return None
     data = _fit_length(data, length, call)
     answer = str(data["answer"]).strip()
-    calc = None
-    if data.get("expression"):
-        v = safe_eval(str(data["expression"]))
-        if v is not None:
-            calc = {"expression": data["expression"], "result": round(v, 6)}
-            if _is_calculation(str(data["expression"])):  # a bare number is not a calculation worth showing
-                answer += f"\n\nComputed: {data['expression']} = {round(v, 4)}"
-    if data.get("visual_evidence"):
-        answer += f"\n\nVisual evidence: {data['visual_evidence']}"
+    answer, calc = _with_calculation(answer, data)
     basis = data.get("basis") if data.get("basis") in ("stated", "inferred", "general_knowledge", "not_in_document") else "inferred"
     ctx = "\n".join(parts) + (str(calc["result"]) if calc else "")
     g = grounding(answer, ctx)

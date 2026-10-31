@@ -13,10 +13,10 @@ import type { Me } from "@/lib/types";
 import { cn } from "@/lib/utils";
 import { useSession } from "@/providers/session-provider";
 
-export type AuthMode = "signin" | "signup" | "forgot" | "reset";
+type AuthMode = "signin" | "signup" | "forgot" | "reset";
 
 // Mirrors backend auth.check_password; the server stays the authority.
-export const PASSWORD_RULES: [string, (p: string) => boolean][] = [
+const PASSWORD_RULES: [string, (p: string) => boolean][] = [
   ["At least 8 characters", (p) => p.length >= 8],
   ["One number", (p) => /\d/.test(p)],
   ["One uppercase letter", (p) => /[A-Z]/.test(p)],

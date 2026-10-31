@@ -161,7 +161,7 @@ def _index(doc_id: str) -> bool:
         d = _dir(doc_id)
         t0 = time.time()
         _set_meta(doc_id, stage="Reading pages", progress=0.02)
-        res = parser.parse_document(d / meta["source"], doc_id, d / "pages",
+        res = parser.parse_document(d / meta["source"], d / "pages",
                                     progress=lambda i, n: _set_meta(doc_id, progress=round(0.02 + i / n * 0.5, 3), num_pages=n, stage=f"Reading pages {i}/{n}"),
                                     ai_progress=lambda i, n: _set_meta(doc_id, stage=f"AI text recognition {i}/{n}"))
         chunks = parser.build_chunks(doc_id, res["pages"])
@@ -179,7 +179,7 @@ def _index(doc_id: str) -> bool:
         if st["tables"]:
             auth.log_event(meta["owner"], "tables", "Tables extracted", f"Found {st['tables']} table{'s' if st['tables'] != 1 else ''}")
         return True
-    except Exception as e:  # noqa
+    except Exception as e:
         _set_meta(doc_id, status="error", error=str(e))
         m = get_meta(doc_id)
         if m:

@@ -71,7 +71,6 @@ class Engine:
         self.failed_at = 0.0
         self.quant = "none"
         self.device = "cpu"
-        self.loaded_at = 0.0
         self.last_used = 0.0
         self.stats = {"requests": 0, "tokens": 0, "seconds": 0.0, "last_tps": 0.0}
         self._load_lock = threading.Lock()
@@ -141,7 +140,7 @@ class Engine:
                 src = str(downloader.snapshot(config.MODEL_ID) or config.MODEL_ID)
                 self.processor = AutoProcessor.from_pretrained(src)
                 self.model = Qwen3VLForConditionalGeneration.from_pretrained(src, **kw).eval()
-                self.loaded_at = self.last_used = time.time()
+                self.last_used = time.time()
                 self.state = "ready"
                 print(f"[engine] ready in {time.time() - t0:.0f}s", flush=True)
             except Exception as e:

@@ -7,7 +7,6 @@ const config: Config = {
   darkMode: ["class"],
   content: ["./src/**/*.{ts,tsx}"],
   theme: {
-    container: { center: true, padding: "1.5rem", screens: { "2xl": "1400px" } },
     extend: {
       fontFamily: { sans: ["var(--font-sans)", "Inter", "system-ui", "sans-serif"], mono: ["ui-monospace", "SFMono-Regular", "Menlo", "monospace"] },
       colors: {
@@ -24,14 +23,13 @@ const config: Config = {
         info: { DEFAULT: token("info"), soft: token("info-soft") },
         sidebar: { DEFAULT: token("sidebar"), foreground: token("sidebar-foreground"), muted: token("sidebar-muted"), border: token("sidebar-border") },
       },
-      borderRadius: { lg: "var(--radius)", md: "calc(var(--radius) - 2px)", sm: "calc(var(--radius) - 4px)", xl: "calc(var(--radius) + 4px)" },
+      borderRadius: { lg: "var(--radius)", md: "calc(var(--radius) - 2px)", xl: "calc(var(--radius) + 4px)" },
       boxShadow: {
         card: "0 1px 2px hsl(230 40% 14% / .05), 0 4px 16px hsl(230 40% 14% / .05)",
         pop: "0 10px 40px hsl(230 40% 14% / .18)",
         glow: "0 6px 18px hsl(var(--primary) / .38)",
       },
       keyframes: {
-        "accordion-down": { from: { height: "0" }, to: { height: "var(--radix-accordion-content-height)" } },
         "fade-up": { from: { opacity: "0", transform: "translateY(6px)" }, to: { opacity: "1", transform: "none" } },
         shimmer: { "100%": { transform: "translateX(100%)" } },
         bounce3: { "0%,80%,100%": { transform: "scale(.6)", opacity: ".4" }, "40%": { transform: "scale(1)", opacity: "1" } },

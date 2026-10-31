@@ -49,7 +49,7 @@ class _InlineExecutor:
         f = Future()
         try:
             f.set_result(fn(*a, **k))
-        except BaseException as e:  # noqa
+        except BaseException as e:
             f.set_exception(e)
         return f
 

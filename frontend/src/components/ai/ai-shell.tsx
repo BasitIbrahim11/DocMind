@@ -20,7 +20,7 @@ export function SelectCard({ docs, value, onChange, hint, subtitle, count, class
   );
 }
 
-export type Feature = [LucideIcon, string, string, string]; // icon, colour, title, text
+type Feature = [LucideIcon, string, string, string]; // icon, colour, title, text
 /** Three tiles under the hero; each one can start something. */
 export function FeatureCards({ items, onPick }: { items: Feature[]; onPick?: (title: string) => void }) {
   return (

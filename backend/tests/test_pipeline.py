@@ -114,11 +114,11 @@ def test_worker_pool_gives_the_same_result_as_serial(tmp_path, monkeypatch):
     path = tmp_path / "d.pdf"
     d.save(path)
     monkeypatch.setattr(parser, "WORKERS", 1)
-    serial = parser.parse_document(path, "x", tmp_path / "serial")
+    serial = parser.parse_document(path, tmp_path / "serial")
     monkeypatch.setattr(parser, "WORKERS", 2)
     ticks = []
     try:
-        pooled = parser.parse_document(path, "x", tmp_path / "pooled", progress=lambda i, n: ticks.append((i, n)))
+        pooled = parser.parse_document(path, tmp_path / "pooled", progress=lambda i, n: ticks.append((i, n)))
     finally:
         parser._reset_pool()
     strip = lambda r: [(p["page"], [(e["kind"], e["text"]) for e in p["elements"]]) for p in r["pages"]]  # noqa: E731
@@ -132,7 +132,7 @@ def test_a_dead_worker_pool_falls_back_to_in_process_parsing(tmp_path, monkeypat
     path.write_bytes(make_pdf([["one"], ["two"], ["three"], ["four"]]))
     monkeypatch.setattr(parser, "WORKERS", 2)
     monkeypatch.setattr(parser, "_get_pool", lambda: (_ for _ in ()).throw(RuntimeError("cannot spawn")))
-    out = parser.parse_document(path, "x", tmp_path / "pages")
+    out = parser.parse_document(path, tmp_path / "pages")
     assert out["num_pages"] == 4 and [p["page"] for p in out["pages"]] == [1, 2, 3, 4]
 
 
@@ -152,7 +152,7 @@ def test_scanned_pages_are_ocred_in_workers(tmp_path, monkeypatch):
     monkeypatch.setattr(parser, "WORKERS", 2)
     monkeypatch.setattr(config, "OCR_ENGINE", "rapidocr")
     try:
-        out = parser.parse_document(path, "x", tmp_path / "pages")
+        out = parser.parse_document(path, tmp_path / "pages")
     finally:
         parser._reset_pool()
     assert out["pages"][0]["method"] == "rapidocr" and "INV-777" in " ".join(e["text"] for e in out["pages"][0]["elements"])

@@ -20,10 +20,6 @@ def split_claims(text: str) -> list[str]:
     return [c for c in claims if len(c) > 5][:12]
 
 
-def _numbers(t: str) -> set[str]:
-    return qa._numbers(t)
-
-
 def _closest_sentence(claim: str, text: str) -> str:
     """The sentence (or table row) of a passage that shares the most words and numbers with the claim: what the no-model checker
     points at, instead of the passage's first 240 characters."""
@@ -37,7 +33,7 @@ def _heuristic(claim: str, hits: list[dict]) -> dict:
     if not hits or hits[0]["relevance"] < config.MIN_EVIDENCE:
         return {"verdict": "not_found", "explanation": "No passage in the selected documents addresses this claim.", "quotes": []}
     best = hits[0]
-    nums, ev_nums = _numbers(claim), _numbers(best["text"])
+    nums, ev_nums = qa.numbers(claim), qa.numbers(best["text"])
     kw = set(embeddings.keywords(claim))
     cover = len(kw & set(embeddings.keywords(best["text"]))) / (len(kw) or 1)
     if nums and not nums <= ev_nums:

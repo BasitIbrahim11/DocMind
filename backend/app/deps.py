@@ -8,11 +8,11 @@ from fastapi import Depends, HTTPException
 from . import store
 from .auth_routes import current_user
 
-ALLOWED = {"pdf", "png", "jpg", "jpeg", "bmp", "tiff", "tif", "webp", "xps", "epub"}
 _MAGIC = {  # extension -> accepted leading bytes; stops renamed executables and HTML from entering the pipeline
     "pdf": (b"%PDF",), "png": (b"\x89PNG",), "jpg": (b"\xff\xd8\xff",), "jpeg": (b"\xff\xd8\xff",), "bmp": (b"BM",),
     "tif": (b"II*\x00", b"MM\x00*"), "tiff": (b"II*\x00", b"MM\x00*"), "webp": (b"RIFF",), "xps": (b"PK",), "epub": (b"PK",),
 }
+ALLOWED = set(_MAGIC)
 
 
 def own(doc_id: str, user: dict) -> dict:

@@ -4,7 +4,7 @@ import { useState } from "react";
 const TRACK = "hsl(var(--muted))";
 
 /** A ring chart. Empty data draws a neutral ring. */
-export function Donut({ parts, center, caption, size = 120, className }: { parts: { label: string; value: number; color: string }[]; center: React.ReactNode; caption: string; size?: number; className?: string }) {
+function Donut({ parts, center, caption, size = 120, className }: { parts: { label: string; value: number; color: string }[]; center: React.ReactNode; caption: string; size?: number; className?: string }) {
   const total = parts.reduce((a, p) => a + p.value, 0);
   const r = 44, c = 2 * Math.PI * r;
   let off = 0;

@@ -157,7 +157,7 @@ def test_a_call_queued_behind_an_unload_fails_cleanly_instead_of_crashing():
     def late_caller():
         try:
             e.generate("hi")
-        except Exception as ex:  # noqa
+        except Exception as ex:
             result["err"] = ex
 
     with e._gate.hold(interactive=True):  # a generation / unload is in progress

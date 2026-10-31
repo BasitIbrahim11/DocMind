@@ -235,7 +235,7 @@ def _run_jobs(path: Path, n: int, pages_dir: Path, progress) -> list[dict]:
     return [results[i] for i in range(n)]
 
 
-def parse_document(path: Path, doc_id: str, pages_dir: Path, progress=None, ai_progress=None) -> dict:
+def parse_document(path: Path, pages_dir: Path, progress=None, ai_progress=None) -> dict:
     """Parses every page. `progress(done, total)` reports page jobs; `ai_progress(done, total)` reports model-based text
     recognition for pages RapidOCR couldn't read confidently."""
     d = fitz.open(path)
