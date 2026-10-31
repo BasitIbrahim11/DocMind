@@ -101,3 +101,23 @@ def test_no_model_means_every_path_degrades_instead_of_failing(client, doc):
     assert llm.available() is False
     assert client.get(f"/api/documents/{doc['id']}/overview").json()["summary_method"] == "extractive"
     assert client.post("/api/ask", json={"question": "revenue 2023", "doc_ids": [doc["id"]]}).status_code == 200
+
+
+def test_bare_numbers_are_not_shown_as_calculations():
+    from app import qa
+    assert [qa._is_calculation(e) for e in ("120", "-5", "(150-120)/120*100", "3 * 4", "(2+3)*4")] == [False, False, True, True, True]
+
+
+def test_figure_crop_includes_value_labels_printed_outside_the_drawing(tmp_path):
+    """Regression: the label above the tallest bar was cut off, so the model misread the last value."""
+    import pymupdf
+    from app import config, visual
+    d = pymupdf.open(); p = d.new_page()
+    for i, h in enumerate([40, 80, 150]):
+        p.draw_rect(pymupdf.Rect(100 + i * 50, 300 - h, 130 + i * 50, 300), fill=(0.2, 0.4, 0.9))
+    p.insert_text((204, 142), "150", fontsize=9)  # just above the tallest bar, outside the drawings' bounding box
+    (config.DATA_DIR / "cropdoc").mkdir(exist_ok=True)
+    d.save(config.DATA_DIR / "cropdoc" / "s.pdf")
+    png = visual.crop_png("cropdoc", "s.pdf", 1, [100, 150, 230, 300], dpi=72)
+    tight = pymupdf.open(config.DATA_DIR / "cropdoc" / "s.pdf")[0].get_pixmap(dpi=72, clip=pymupdf.Rect(94, 144, 236, 306))
+    assert pymupdf.Pixmap(png).height > tight.height  # the crop grew upward to take the label in

@@ -5,11 +5,14 @@ import pymupdf as fitz
 
 from . import config, llm, ocr
 
+LABEL_REACH = 24  # points around a figure within which short text (value labels, ticks) is pulled into its crop
+
 PROMPT = """Analyze this figure from a document (caption: "{caption}").
 Surrounding page text for context:
 {context}
 
 Reason step by step: identify the figure type, read axes/legends, read each value, check it against the text, then interpret what it means for the document.
+IMPORTANT: numbers printed on the chart (value labels, data labels, the "Chart labels" in the context) are authoritative - copy them exactly. Only estimate a value from bar height or line position when no number is printed for it.
 Reply as JSON with keys:
 "reasoning" [str] (your steps, incl. how values were read and any uncertainty),
 "type" (bar chart | line chart | pie chart | scatter | table image | diagram | screenshot | photo | map | other),
@@ -39,7 +42,15 @@ def crop_png(doc_id: str, source: str, page: int, bbox, dpi: int = 160) -> bytes
     d = fitz.open(_dir(doc_id) / source)
     try:
         p = d[page - 1]
-        r = fitz.Rect(bbox[0] - 6, bbox[1] - 6, bbox[2] + 6, bbox[3] + 6).intersect(p.rect)
+        box = fitz.Rect(bbox)
+        # Value labels and axis ticks often sit just outside the detected drawings (e.g. the number above the tallest bar).
+        # Grow the crop to include short words within a label's reach so the model sees every printed value.
+        reach = fitz.Rect(box.x0 - LABEL_REACH, box.y0 - LABEL_REACH, box.x1 + LABEL_REACH, box.y1 + LABEL_REACH)
+        for w in p.get_text("words"):
+            wr = fitz.Rect(w[:4])
+            if len(w[4]) <= 12 and reach.intersects(wr) and not box.contains(wr):
+                box.include_rect(wr)
+        r = fitz.Rect(box.x0 - 6, box.y0 - 6, box.x1 + 6, box.y1 + 6).intersect(p.rect)
         return p.get_pixmap(dpi=dpi, clip=r).tobytes("png")
     finally:
         d.close()

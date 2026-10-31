@@ -60,6 +60,7 @@ def test_invoice_heuristics_and_arithmetic_validation(client, doc):
 def test_number_and_date_normalisation():
     assert extract.to_number("$1,299.50") == 1299.5 and extract.to_number("n/a") is None
     assert str(extract.parse_date("March 5, 2024")) == "2024-03-05" and extract.parse_date("garbage") is None
+    assert str(extract.parse_date("September 5, 2024")) == "2024-09-05" and str(extract.parse_date("Sept 5, 2024")) == "2024-09-05"  # regression: "September" was mangled
     assert extract._clean({"total_amount": "€ 1,000", "line_items": [{"amount": "2.5"}]}) == {"total_amount": 1000.0, "line_items": [{"amount": 2.5}]}
 
 

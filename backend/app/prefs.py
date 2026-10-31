@@ -19,7 +19,7 @@ DEFAULTS = {
     "n_analysis": True, "n_extraction": True, "n_digest": True, "n_security": True, "n_product": True,
 }
 CHOICES = {
-    "landing": {"dashboard", "documents", "insights", "ask", "visuals", "extract", "compare"},
+    "landing": {"dashboard", "documents", "search", "insights", "ask", "visuals", "extract", "compare", "verify", "timeline", "privacy"},
     "doc_view": {"grid", "list"}, "language": {"en"}, "theme": {"light", "dark"},
     "citation_style": {"inline", "footnote", "hidden"}, "answer_mode": {"concise", "balanced", "analytical"},
     "detail": {0, 1, 2}, "auto_delete_days": {0, 7, 30, 90, 365},

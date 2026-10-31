@@ -1,7 +1,7 @@
 "use client";
 import { useState } from "react";
 import Link from "next/link";
-import { ArrowRight, ArrowUpRight, BarChart3, Braces, FileText, Image as ImageIcon, MessageSquareText, ShieldCheck, Sparkles, Table2, ArrowLeftRight, Search, AlertCircle, Scale } from "lucide-react";
+import { ArrowRight, ArrowUpRight, BadgeCheck, CalendarClock, BarChart3, Braces, FileText, Image as ImageIcon, MessageSquareText, ShieldCheck, Sparkles, Table2, ArrowLeftRight, Search, AlertCircle, Scale } from "lucide-react";
 import { DocumentLibrary } from "@/components/documents/library";
 import { Donut, MiniBars, PageBars, Spark } from "@/components/shared/charts";
 import { Button } from "@/components/ui/button";
@@ -13,7 +13,7 @@ import { useWorkspace } from "@/providers/workspace-provider";
 const EVENT: Record<string, [typeof FileText, string]> = {
   security: [ShieldCheck, "text-red-500 bg-red-500/12"], indexed: [FileText, "text-emerald-500 bg-emerald-500/12"], summary: [Sparkles, "text-violet-500 bg-violet-500/12"],
   tables: [Table2, "text-blue-500 bg-blue-500/12"], figures: [ImageIcon, "text-orange-500 bg-orange-500/12"], ask: [MessageSquareText, "text-blue-500 bg-blue-500/12"],
-  extract: [Braces, "text-emerald-500 bg-emerald-500/12"], compare: [ArrowLeftRight, "text-orange-500 bg-orange-500/12"], privacy: [ShieldCheck, "text-violet-500 bg-violet-500/12"], error: [AlertCircle, "text-red-500 bg-red-500/12"],
+  extract: [Braces, "text-emerald-500 bg-emerald-500/12"], compare: [ArrowLeftRight, "text-orange-500 bg-orange-500/12"], privacy: [ShieldCheck, "text-violet-500 bg-violet-500/12"], verify: [BadgeCheck, "text-emerald-500 bg-emerald-500/12"], timeline: [CalendarClock, "text-blue-500 bg-blue-500/12"], error: [AlertCircle, "text-red-500 bg-red-500/12"],
 };
 const TYPE_COLOR: Record<string, string> = { PDF: "#ef4444", Images: "#3b82f6", TIFF: "#8b5cf6", Others: "#94a3b8" };
 const n = (v: unknown) => Number(v) || 0; // tolerate a missing field instead of showing NaN

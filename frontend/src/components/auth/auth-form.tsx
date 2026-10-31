@@ -43,6 +43,12 @@ function Field({ id, label, icon: Icon, right, ...props }: React.InputHTMLAttrib
   );
 }
 
+function HeroImage({ src }: { src: string }) {
+  // artwork is pre-sized static PNGs served from /public; next/image's optimizer adds nothing here
+  // eslint-disable-next-line @next/next/no-img-element
+  return <img src={src} alt="" className="h-full w-full object-contain" draggable={false} />;
+}
+
 const hero: Record<AuthMode, string> = { signin: "/signin-hero.png", signup: "/signup-hero.png", forgot: "/recovery-hero.png", reset: "/recovery-hero.png" };
 
 export function AuthForm({ mode }: { mode: AuthMode }) {
@@ -105,7 +111,7 @@ export function AuthForm({ mode }: { mode: AuthMode }) {
   const label = { signin: "Sign in", mfa: "Verify", signup: "Create account", forgot: "Send reset link", reset: "Update password" }[step];
   return (
     <div className={cn("grid min-h-screen bg-background lg:grid-cols-[minmax(420px,1fr)_1.1fr]", mode === "signup" && "lg:grid-cols-[1.1fr_minmax(420px,1fr)]")}>
-      {mode === "signup" && <aside className="relative hidden overflow-hidden bg-[#101740] lg:block" aria-hidden>{/* eslint-disable-next-line @next/next/no-img-element */}<img src={hero.signup} alt="" className="h-full w-full object-contain" draggable={false} /></aside>}
+      {mode === "signup" && <aside className="relative hidden overflow-hidden bg-[#101740] lg:block" aria-hidden><HeroImage src={hero.signup} /></aside>}
       <main className="flex items-center justify-center p-6 sm:p-10">
         <form onSubmit={submit} className="w-full max-w-[440px] space-y-5" noValidate={false}>
           <Brand />
@@ -162,7 +168,7 @@ export function AuthForm({ mode }: { mode: AuthMode }) {
           </p>
         </form>
       </main>
-      {mode !== "signup" && <aside className="relative hidden overflow-hidden bg-[#101740] lg:block" aria-hidden>{/* eslint-disable-next-line @next/next/no-img-element */}<img src={hero[mode]} alt="" className="h-full w-full object-contain" draggable={false} /></aside>}
+      {mode !== "signup" && <aside className="relative hidden overflow-hidden bg-[#101740] lg:block" aria-hidden><HeroImage src={hero[mode]} /></aside>}
     </div>
   );
 }

@@ -78,3 +78,10 @@ export interface AdminSettings {
   engine: { state: string; model: string; quantization: string | null; device: string | null; error: string | null; supported: boolean;
     vram: { used_mb: number; total_mb: number; process_mb: number; gpu: string | null }; stats: { requests: number; tokens: number; seconds: number; last_tps: number } };
 }
+
+export type Verdict = "supported" | "partially_supported" | "contradicted" | "not_found";
+export interface ClaimResult { claim: string; verdict: Verdict; explanation: string; quotes: string[]; method: "ai" | "heuristic"; sources: Source[] }
+export interface VerifyResult { results: ClaimResult[]; summary: Record<Verdict, number>; checked: number }
+
+export interface TimelineEvent { date: string; precision: "day" | "month" | "year"; title: string; detail: string; category: string; page: number; doc_id: string; doc_name: string }
+export interface TimelineResult { events: TimelineEvent[]; method: "ai" | "regex" }

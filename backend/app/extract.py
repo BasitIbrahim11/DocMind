@@ -57,7 +57,7 @@ FMTS = ["%Y-%m-%d", "%d/%m/%Y", "%m/%d/%Y", "%d-%m-%Y", "%B %d, %Y", "%b %d, %Y"
 
 
 def parse_date(s: str):
-    s = s.strip().replace("Sept", "Sep")
+    s = re.sub(r"\bSept\b", "Sep", s.strip())  # "Sept 5" → "Sep 5" without breaking "September"
     for f in FMTS:
         try:
             return datetime.strptime(s, f).date()

@@ -71,7 +71,8 @@ export function DocumentLibrary({ full = false }: { full?: boolean }) {
     setDeleting(true);
     const failed = await removeMany(chosen.map((d) => d.id));
     setDeleting(false);
-    failed ? toast.error(`${failed} document${failed === 1 ? "" : "s"} could not be deleted.`) : toast.success(`Deleted ${n} document${n === 1 ? "" : "s"}`);
+    if (failed) toast.error(`${failed} document${failed === 1 ? "" : "s"} could not be deleted.`);
+    else toast.success(`Deleted ${n} document${n === 1 ? "" : "s"}`);
   };
   const toggleAll = () => setSel((s) => (allOn ? s.filter((id) => !ready.some((d) => d.id === id)) : [...new Set([...s, ...ready.map((d) => d.id)])]));
   const note = (d: DocRow) => (d.status === "error" ? <span className="text-destructive">{d.error}</span> : d.status === "uploading" ? "Uploading…" : "Added " + ago(d.created));

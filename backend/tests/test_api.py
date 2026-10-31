@@ -105,3 +105,9 @@ def test_legacy_ollama_endpoint_is_migrated_away_but_other_settings_survive(tmp_
     f.write_text(json.dumps({"LLM_BASE_URL": "https://llm.internal.example/v1"}))
     settings.load()
     assert config.LLM_BASE_URL == "https://llm.internal.example/v1"  # a deliberately configured server is respected
+
+
+def test_every_landing_page_offered_in_settings_is_accepted(client):
+    for page in ("dashboard", "documents", "search", "insights", "ask", "visuals", "extract", "compare", "verify", "timeline", "privacy"):
+        assert client.put("/api/prefs", json={"landing": page}).json()["landing"] == page
+    assert client.put("/api/prefs", json={"landing": "nonsense"}).json()["landing"] == "dashboard"

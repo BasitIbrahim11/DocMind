@@ -26,7 +26,7 @@ export function applyAppearance(p: Prefs) {
 }
 
 // Which activity kinds each notification switch controls (the bell and the dashboard feed)
-const NOTIFY: Record<string, string[]> = { analysis: ["indexed", "summary", "tables", "figures", "privacy"], extraction: ["extract"] };
+const NOTIFY: Record<string, string[]> = { analysis: ["indexed", "summary", "tables", "figures", "privacy", "timeline"], extraction: ["extract"] };
 export function visibleEvent(e: ActivityEvent, p: Prefs): boolean {
   if (NOTIFY.analysis.includes(e.kind)) return p.n_analysis;
   if (NOTIFY.extraction.includes(e.kind)) return p.n_extraction;

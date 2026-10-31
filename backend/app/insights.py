@@ -108,10 +108,10 @@ def build(doc_id: str) -> dict:
                 "You are a senior analyst. First reason about the document as a whole, then reply as JSON: "
                 '{"reasoning": [str] (3-6 steps of how you reached your conclusions), "document_type": str, '
                 '"summary": str (5-8 sentences: purpose, main findings, conclusions), "key_entities": [str], '
-                '"key_metrics": [{"name": str, "value": str, "page": int}], "topics": [str], '
+                '"key_metrics": [{"name": str (short clean label, e.g. Revenue 2023 or Employees), "value": str, "page": int}], "topics": [str], '
                 '"key_findings": [str], "risks": [str] (issues, gaps, inconsistencies), "opportunities": [str], '
                 '"recommendations": [str] (concrete actions), "suggested_questions": [str] (6 insightful questions a reader should ask)}\n\n'
-                + (f"Heuristic facts: {ov['key_metrics']}\n\n" if ov["key_metrics"] else "") + digest,
+                + (f"Numbers spotted by a pattern matcher (hints only, their names are unreliable): {[m['value'] for m in ov['key_metrics']]}\n\n" if ov["key_metrics"] else "") + digest,
                 max_tokens=2200)
             if res:
                 for k in ("document_type", "summary"):

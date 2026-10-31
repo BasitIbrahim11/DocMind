@@ -19,6 +19,8 @@ Upload PDFs and scans, then ask questions with page-level citations, extract val
 | **Compare** | Semantic page alignment + line diff, and free-form comparison questions answered as an A/B table. |
 | **Search** *(new)* | Hybrid semantic + keyword search across the whole library, with highlighted matches that open the exact page. |
 | **Privacy Scan** *(new)* | Detects emails, phones, Luhn-validated card numbers, IBANs, SSNs, IPs, dates of birth, IDs — plus names and addresses via the VLM. **Downloads a redacted PDF** with the values removed from the file. |
+| **Verify Claims** *(new)* | Paste statements, get a verdict per claim (supported / partially supported / contradicted / not found) with exact quotes. Quotes are re-checked against the document text, so the model cannot "support" a claim with words that aren't there. |
+| **Timeline** *(new)* | Dated events from one or more documents on a single chronological timeline (regex finds dates; the model titles and categorises them); each event links to its page. |
 | **Command palette** *(new)* | `Ctrl/⌘+K`: jump anywhere, open a document, search or ask. |
 | **Accounts** | Argon2id passwords, TOTP two-factor with recovery codes, device management, CSRF protection, rate limiting, per-user storage quota, password reset by email. |
 | **Settings** | Light/dark theme, accent colour, density, citation style, answer mode, auto-delete, notifications — saved per account. Administrators also get a **Model & GPU** panel with live VRAM. |
@@ -47,11 +49,12 @@ backend/app/
   llm.py                  model facade: local engine or any OpenAI-compatible server; JSON helpers
   parser.py · ocr.py      layout-aware parsing, tables, figures, OCR chain
   embeddings.py · retrieval.py · store.py   embeddings, BM25/FAISS/RRF, document store
-  qa.py · insights.py · extract.py · compare.py · visual.py · privacy.py · report.py
+  qa.py · insights.py · extract.py · compare.py · visual.py · privacy.py · report.py · verify.py · timeline.py
   auth.py · auth_routes.py · prefs.py · settings.py · deps.py
 backend/tests/            pytest suite
-frontend/src/app/        routes: (auth)/ login signup forgot reset · (app)/ dashboard documents search insights ask visuals extract compare privacy account settings · viewer
+frontend/src/app/        routes: (auth)/ login signup forgot reset · (app)/ dashboard documents search insights ask visuals extract compare verify timeline privacy account settings · viewer
 frontend/src/components/ ui (shadcn) · layout · shared · one folder per feature
+scripts/make_samples.py · scripts/live_check.py   sample documents · live end-to-end check against a running server
 docker/entrypoint.sh · Dockerfile · docker-compose.yml · run.py
 ```
 
@@ -71,6 +74,20 @@ Qwen3-VL-8B in bf16 needs ~17 GB. DocMind picks the mode from the free VRAM at l
 - CUDA out-of-memory is caught, the cache cleared and the request retried with smaller images.
 - Lazy load (or `DOCMIND_PRELOAD=1`), optional idle unload (`DOCMIND_IDLE_UNLOAD_S`), live VRAM and tokens/s in **Settings → Model & GPU**.
 - Embeddings (BGE-small) run on the CPU so they never compete for VRAM.
+
+### Measured on an RTX 4070 (12 GB)
+
+| | |
+|---|---|
+| Model load (4-bit NF4, weights on SSD) | 8–18 s |
+| VRAM, model loaded | 7.5 GiB (≈ 9–9.6 GiB total during heavy use, incl. KV cache and the desktop) |
+| Generation speed | 30–40 tokens/s |
+| Question over a document (text + page images) | 3–4 s |
+| Whole-document AI overview | ≈ 20 s |
+| 40-page document, fully indexed and AI-enriched | 97 s |
+| 6 concurrent questions during indexing | all answered, no errors, peak 9.6 GB |
+
+`scripts/live_check.py` produces these numbers on your own machine.
 
 ## Quick start
 
@@ -99,6 +116,16 @@ python run.py --prod           # optimized frontend build
 UI: http://localhost:3000 · API docs: http://localhost:8000/api/docs. On Windows install a CUDA build of PyTorch first (`python run.py --torch-index https://download.pytorch.org/whl/cu128`).
 
 Without a GPU or model, everything still works in **extractive mode**: layout parsing, OCR, hybrid search, extractive answers with refusal on weak evidence, regex invoice extraction, privacy scanning, comparison diffs.
+
+### Slow or unreliable network
+
+- **Model download stalls at 0 bytes:** the Hugging Face Xet transfer client can hang on some networks. Use plain HTTP: `HF_HUB_DISABLE_XET=1 python run.py --download`. Downloads resume where they stopped.
+- **Docker build is slow (multi-GB CUDA wheels):** download the wheels once on the host and hand them to the build; the default build is unchanged.
+  ```bash
+  pip download -r requirements.txt -d wheelhouse
+  docker buildx build --build-context wheels=./wheelhouse -t docmind:latest .
+  ```
+- **Reuse weights you already downloaded** instead of fetching 17 GB into the Docker volume: mount your cache, e.g. add `- ~/.cache/huggingface:/models` to the service's `volumes`.
 
 ## Configuration
 
@@ -137,15 +164,16 @@ pip install -r requirements.txt && pytest            # backend: auth, API, retri
 cd frontend && npm install && npm run typecheck && npm test
 ```
 
-The model-path tests drive every prompt → JSON → post-processing path with a fake model, so they run without GPU weights. `python -m app.engine` (from `backend/`) loads the real model and runs a smoke generation.
+`python scripts/make_samples.py && python scripts/live_check.py --require-ai` runs the **real model** end to end (OCR, indexing, Q&A, extraction, comparison, verification, timeline, charts) and prints answers, latency and VRAM; it fails if any step falls back to a non-AI path. The model-path unit tests drive every prompt → JSON → post-processing path with a fake model, so they run without GPU weights. `python -m app.engine` (from `backend/`) loads the real model and runs a smoke generation.
 
 ## Screenshots
 
-Captured from the running app in extractive mode (no model loaded), so AI panels show their fallbacks.
+Captured from the running app with the real Qwen3-VL model.
 
 | | |
 |---|---|
-| ![Dashboard](docs/screenshots/dashboard.png) | ![Dark mode](docs/screenshots/dashboard-dark.png) |
+| ![Ask & Reason with citation](docs/screenshots/ask.png) | ![Citation viewer](docs/screenshots/viewer.png) |
+| ![Compare](docs/screenshots/compare.png) | ![Verify claims](docs/screenshots/verify.png) |
+| ![Timeline](docs/screenshots/timeline.png) | ![Extract](docs/screenshots/extract.png) |
+| ![Model & GPU](docs/screenshots/model-gpu.png) | ![Dashboard](docs/screenshots/dashboard.png) |
 | ![Search](docs/screenshots/search.png) | ![Privacy scan](docs/screenshots/privacy.png) |
-| ![Extract](docs/screenshots/extract.png) | ![Citation viewer](docs/screenshots/viewer.png) |
-| ![Settings](docs/screenshots/settings.png) | ![Sign in](docs/screenshots/signin.png) |

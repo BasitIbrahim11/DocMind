@@ -60,7 +60,8 @@ export const uploadFile = (file: File, onProgress: (fraction: number) => void) =
       let body: { detail?: unknown } = {};
       try { body = JSON.parse(x.responseText); } catch { /* not JSON */ }
       if (x.status === 401 && body.detail === "Not signed in") onUnauthorized?.();
-      x.status >= 200 && x.status < 300 ? resolve(body) : reject(new ApiError(detail(body, x.statusText || "Upload failed"), x.status));
+      if (x.status >= 200 && x.status < 300) resolve(body);
+      else reject(new ApiError(detail(body, x.statusText || "Upload failed"), x.status));
     };
     x.onerror = () => reject(new ApiError("Network error — is the backend running?", 0));
     const fd = new FormData();

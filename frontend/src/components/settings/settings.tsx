@@ -15,7 +15,7 @@ import { useSession } from "@/providers/session-provider";
 import { useWorkspace } from "@/providers/workspace-provider";
 import { ModelPanel } from "./model-panel";
 
-const LANDING = [["dashboard", "Dashboard"], ["documents", "Documents"], ["search", "Search"], ["insights", "Insights"], ["ask", "Ask & Reason"], ["visuals", "Visual Intelligence"], ["extract", "Extract"], ["compare", "Compare"], ["privacy", "Privacy Scan"]] as const;
+const LANDING = [["dashboard", "Dashboard"], ["documents", "Documents"], ["search", "Search"], ["insights", "Insights"], ["ask", "Ask & Reason"], ["visuals", "Visual Intelligence"], ["extract", "Extract"], ["compare", "Compare"], ["verify", "Verify Claims"], ["timeline", "Timeline"], ["privacy", "Privacy Scan"]] as const;
 const CITE = [["inline", "Inline page references"], ["footnote", "Footnotes"], ["hidden", "Hidden"]] as const;
 const MODES = [["concise", "Concise"], ["balanced", "Balanced"], ["analytical", "Analytical"]] as const;
 const DELETE = [[0, "Never"], [7, "After 7 days"], [30, "After 30 days"], [90, "After 90 days"], [365, "After 1 year"]] as const;

@@ -44,7 +44,7 @@ export function Privacy() {
     } catch (e) { toast.error(e instanceof Error ? e.message : "Redaction failed"); }
     setBusy("");
   };
-  const [riskLabel, riskTone] = res ? RISK[res.risk] : ["Not scanned", "default"];
+  const riskLabel = res ? RISK[res.risk][0] : "Not scanned";
 
   return (
     <div className="mx-auto max-w-5xl space-y-5">

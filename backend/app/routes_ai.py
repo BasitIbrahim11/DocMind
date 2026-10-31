@@ -1,8 +1,8 @@
-"""Model-backed endpoints: Q&A, extraction, comparison and library search."""
+"""Model-backed endpoints: Q&A, extraction, comparison, search, claim verification and timelines."""
 from fastapi import APIRouter, Depends, HTTPException
 from pydantic import BaseModel, Field
 
-from . import auth, compare as cmp, extract as ext, prefs, qa, store
+from . import auth, compare as cmp, extract as ext, prefs, qa, store, timeline as tl, verify as vf
 from .auth_routes import current_user
 from .deps import ai_user, heavy_user, history, own
 
@@ -94,3 +94,38 @@ def search(req: SearchReq, user: dict = Depends(current_user)):
     ready = {m["id"] for m in store.list_docs(user["id"]) if m.get("status") == "ready"}
     ids = [i for i in (req.doc_ids if req.doc_ids is not None else ready) if i in ready]
     return {"query": req.query, "results": qa.search(req.query, ids, req.top_k) if ids else [], "searched": len(ids)}
+
+
+class VerifyReq(BaseModel):
+    text: str = Field(min_length=3, max_length=4000)  # one claim per line, or a paragraph
+    doc_ids: list[str] = Field(min_length=1, max_length=50)
+
+
+class TimelineReq(BaseModel):
+    doc_ids: list[str] = Field(min_length=1, max_length=50)
+    refresh: bool = False
+
+
+@router.post("/verify")
+def verify(req: VerifyReq, user: dict = Depends(heavy_user)):
+    """Checks each claim against the selected documents: supported / partially supported / contradicted / not found, with quotes."""
+    for d in req.doc_ids:
+        own(d, user)
+    res = vf.verify(req.text, req.doc_ids)
+    auth.log_event(user["id"], "verify", "Claims verified", f"{res['checked']} claim(s): {res['summary']['supported']} supported")
+    return res
+
+
+@router.post("/timeline")
+def timeline(req: TimelineReq, user: dict = Depends(heavy_user)):
+    """Dated events across the selected documents, oldest first."""
+    for d in req.doc_ids:
+        own(d, user)
+        if not store.load(d):
+            raise HTTPException(404, "Document not ready")
+    if req.refresh:
+        for d in req.doc_ids:
+            tl.build(d)
+    res = tl.merged(req.doc_ids)
+    auth.log_event(user["id"], "timeline", "Timeline built", f"{len(res['events'])} event(s)")
+    return res

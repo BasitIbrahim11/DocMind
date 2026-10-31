@@ -30,6 +30,10 @@ def safe_eval(expr: str) -> float | None:
         return None
 
 
+def _is_calculation(expr: str) -> bool:
+    return bool(re.search(r"\d\s*[-+*/%^]\s*[\d(]|\)\s*[-+*/%^]", expr))
+
+
 def _numbers(t: str) -> set[str]:
     return {n.replace(",", "").rstrip(".") for n in re.findall(r"\d[\d,]*\.?\d*", t)}
 
@@ -100,7 +104,8 @@ def _ask_extractive(question: str, doc_ids: list[str], k: int = 6, hint: str = "
                 v = safe_eval(str(data["expression"]))
                 if v is not None:
                     calc = {"expression": data["expression"], "result": round(v, 6)}
-                    answer += f"\n\nComputed: {data['expression']} = {round(v, 4)}"
+                    if _is_calculation(str(data["expression"])):  # a bare number is not a calculation worth showing
+                        answer += f"\n\nComputed: {data['expression']} = {round(v, 4)}"
             if data.get("visual_evidence"):
                 answer += f"\n\nVisual evidence: {data['visual_evidence']}"
     if not answer:
@@ -189,7 +194,8 @@ def _reason(question: str, doc_ids: list[str], hits: list[dict], history: list[d
         v = safe_eval(str(data["expression"]))
         if v is not None:
             calc = {"expression": data["expression"], "result": round(v, 6)}
-            answer += f"\n\nComputed: {data['expression']} = {round(v, 4)}"
+            if _is_calculation(str(data["expression"])):  # a bare number is not a calculation worth showing
+                        answer += f"\n\nComputed: {data['expression']} = {round(v, 4)}"
     if data.get("visual_evidence"):
         answer += f"\n\nVisual evidence: {data['visual_evidence']}"
     basis = data.get("basis") if data.get("basis") in ("stated", "inferred", "general_knowledge", "not_in_document") else "inferred"
