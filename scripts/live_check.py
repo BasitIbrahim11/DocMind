@@ -63,6 +63,12 @@ def main():
     check(r.status_code == 200, "authenticated")
     c.headers["X-CSRF-Token"] = r.json()["csrf"]
     st = c.get("/status").json()
+    for _ in range(90):  # a model that is still loading or downloading is not a failure: wait for it (up to 15 minutes)
+        if st["llm"]["state"] not in ("loading", "downloading"):
+            break
+        print(f"  waiting for the model: {st['llm']['state']} {st['llm'].get('detail', '')}", flush=True)
+        time.sleep(10)
+        st = c.get("/status").json()
     print(f"  model: {st['llm']}  ocr={st['ocr']}  vectors={st['vector_backend']}  embeddings={st['embeddings']}")
     ai = st["llm"]["available"]
     check(ai, "model available")

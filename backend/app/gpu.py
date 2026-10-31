@@ -4,6 +4,9 @@ import threading
 import time
 
 _lock = threading.Lock()
+# transformers' lazy module is not safe to import from two threads at once (one sees a half-built module: "cannot import name
+# AutoProcessor"); the model preload and the embedder warm-up both start at boot, so every heavy import goes through this lock.
+import_lock = threading.RLock()
 _cache: dict = {"t": 0.0, "v": None}
 _nvml = {"ok": None}
 

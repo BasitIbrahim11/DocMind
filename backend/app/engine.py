@@ -20,6 +20,7 @@ from . import config, downloader, gpu, images
 from .errors import ModelUnavailable
 
 _background = contextvars.ContextVar("docmind_background", default=False)
+RETRY_AFTER_S = 30
 NEED_MB = {"4bit": 7600, "8bit": 10800, "none": 17800}  # VRAM the weights + a working KV cache need
 
 
@@ -67,6 +68,7 @@ class Engine:
         self.processor = None
         self.state = "idle"  # idle | loading | ready | error   (download progress is reported separately)
         self.error: str | None = None
+        self.failed_at = 0.0
         self.quant = "none"
         self.device = "cpu"
         self.loaded_at = 0.0
@@ -79,8 +81,9 @@ class Engine:
     # ------------------------------------------------------------------ environment
     def _t(self):
         if self._torch is None:
-            import torch
-            self._torch = torch
+            with gpu.import_lock:
+                import torch
+                self._torch = torch
         return self._torch
 
     def _pick_device(self) -> str | None:
@@ -122,8 +125,9 @@ class Engine:
                                                   f"{NEED_MB[quant] / 1024:.1f} GB. Unload the other model or close GPU-heavy applications.")
             self.state, self.error = "loading", None
             try:
-                torch = self._t()
-                from transformers import AutoProcessor, BitsAndBytesConfig, Qwen3VLForConditionalGeneration
+                with gpu.import_lock:
+                    torch = self._t()
+                    from transformers import AutoProcessor, BitsAndBytesConfig, Qwen3VLForConditionalGeneration
                 self.device, self.quant = device, quant
                 kw: dict = {"dtype": torch.bfloat16 if device == "cuda" else torch.float32}
                 if quant in ("4bit", "8bit"):
@@ -142,7 +146,7 @@ class Engine:
                 print(f"[engine] ready in {time.time() - t0:.0f}s", flush=True)
             except Exception as e:
                 self.model = self.processor = None
-                self.state, self.error = "error", f"{type(e).__name__}: {e}"[:400]
+                self.state, self.error, self.failed_at = "error", f"{type(e).__name__}: {e}"[:400], time.time()
                 print(f"[engine] load failed: {self.error}", flush=True)
                 raise ModelUnavailable("error", self.error) from e
 
@@ -168,7 +172,8 @@ class Engine:
 
     def info(self) -> dict:
         w = self.weights()
-        state = self.state if self.state in ("loading", "ready", "error") else \
+        failed = self.state == "error" and time.time() - self.failed_at < RETRY_AFTER_S  # an old failure is retried on the next request
+        state = self.state if self.state in ("loading", "ready") or failed else \
             "downloading" if w["downloading"] else "idle" if w["present"] else "missing"
         return {"state": state, "model": config.MODEL_ID, "quantization": self.quant if self.state == "ready" else None,
                 "device": self.device if self.state == "ready" else None, "error": self.error, "supported": self.supported(),

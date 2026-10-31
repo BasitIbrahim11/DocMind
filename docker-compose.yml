@@ -10,6 +10,9 @@ services:
     ports:
       - "${DOCMIND_PORT:-3000}:3000"
     environment:
+      DOCMIND_BACKEND: ${DOCMIND_BACKEND:-local}             # local (transformers) | ollama — switchable later in Settings → AI model
+      DOCMIND_OLLAMA_URL: ${DOCMIND_OLLAMA_URL:-http://host.docker.internal:11434}
+      DOCMIND_OLLAMA_MODEL: ${DOCMIND_OLLAMA_MODEL:-}        # empty = first installed vision model
       DOCMIND_MODEL_ID: ${DOCMIND_MODEL_ID:-Qwen/Qwen3-VL-8B-Instruct}
       DOCMIND_QUANT: ${DOCMIND_QUANT:-auto}                  # auto | 4bit | 8bit | none
       DOCMIND_MAX_IMAGE_TOKENS: ${DOCMIND_MAX_IMAGE_TOKENS:-1024}
@@ -27,9 +30,11 @@ services:
       DOCMIND_SMTP_PASSWORD: ${DOCMIND_SMTP_PASSWORD:-}
       DOCMIND_SMTP_FROM: ${DOCMIND_SMTP_FROM:-}
       NVIDIA_VISIBLE_DEVICES: all
+    extra_hosts:
+      - "host.docker.internal:host-gateway"  # reach an Ollama running on the host
     volumes:
       - docmind-data:/data      # accounts, documents, indexes, settings (back up together with .secret_key)
-      - docmind-models:/models  # Hugging Face cache: the 17 GB of model weights download once
+      - ${DOCMIND_MODELS_DIR:-docmind-models}:/models  # Hugging Face cache (17 GB, downloaded once); set DOCMIND_MODELS_DIR to a host folder to reuse an existing cache
     deploy:
       resources:
         reservations:
@@ -37,6 +42,15 @@ services:
             - driver: nvidia
               count: 1
               capabilities: [gpu]
+
+  # Optional: `docker compose --profile ollama up`. Ollama listens on 127.0.0.1 by default, which containers can't reach; this relay
+  # exposes it on the host's docker bridge only (not the LAN). Alternative: start Ollama with OLLAMA_HOST=0.0.0.0.
+  ollama-relay:
+    profiles: ["ollama"]
+    image: alpine/socat:latest
+    network_mode: host
+    restart: unless-stopped
+    command: ["TCP-LISTEN:11434,fork,reuseaddr,bind=${DOCMIND_BRIDGE_IP:-172.17.0.1}", "TCP:127.0.0.1:11434"]
 
 volumes:
   docmind-data:

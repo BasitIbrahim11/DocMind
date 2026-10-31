@@ -53,7 +53,8 @@ def _warm() -> None:
                 time.sleep(2)
         if not downloader.complete(config.EMBED_MODEL):
             raise RuntimeError("download incomplete")
-        from sentence_transformers import SentenceTransformer
+        with gpu.import_lock:
+            from sentence_transformers import SentenceTransformer
         src = str(downloader.snapshot(config.EMBED_MODEL) or config.EMBED_MODEL)
         g = gpu.info(0)
         want = config.EMBED_DEVICE if config.EMBED_DEVICE in ("cuda", "cpu") else ("cuda" if g and g["free_mb"] > 1500 else "cpu")

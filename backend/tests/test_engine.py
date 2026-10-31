@@ -168,3 +168,13 @@ def test_a_call_queued_behind_an_unload_fails_cleanly_instead_of_crashing():
         e.state = "idle"
     t.join(3)
     assert isinstance(result.get("err"), ModelUnavailable) and result["err"].state == "idle"
+
+
+def test_a_failed_load_is_reported_then_retried_after_the_cooldown(monkeypatch):
+    e = eng.Engine()
+    monkeypatch.setattr(e, "weights", lambda: {"present": True, "downloading": False})
+    e.state, e.error, e.failed_at = "error", "ImportError: boom", time.time()
+    assert e.info()["state"] == "error"
+    e.failed_at = time.time() - eng.RETRY_AFTER_S - 1
+    assert e.info()["state"] == "idle" and e.info()["error"] == "ImportError: boom"  # usable again: the next request retries the load
+

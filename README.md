@@ -1,10 +1,10 @@
 # DocMind — Multimodal Document Intelligence
 
-Upload PDFs and scans, then ask questions with page-level citations, extract validated JSON, compare versions, search the whole library, understand charts and find personal data — all powered by a **local Qwen3-VL-8B-Instruct** vision-language model. Documents never leave your machine.
+Upload PDFs and scans, then ask questions with page-level citations, extract validated JSON, compare versions, search the whole library, understand charts and find personal data — all powered by **Qwen3-VL-8B-Instruct**, run either directly on your GPU (Hugging Face transformers) or through a local **Ollama**. Documents never leave your machine.
 
 ![Dashboard](docs/screenshots/dashboard.png)
 
-**Stack** — Next.js 14 · TypeScript · Tailwind CSS · shadcn/ui · FastAPI · PyMuPDF · Qwen3-VL (Hugging Face transformers, 4-bit NF4) · BGE embeddings + BM25 + FAISS · RapidOCR · SQLite
+**Stack** — Next.js 14 · TypeScript · Tailwind CSS · shadcn/ui · FastAPI · PyMuPDF · Qwen3-VL (transformers 4-bit NF4 or Ollama) · BGE embeddings + BM25 + FAISS · RapidOCR · SQLite
 
 ---
 
@@ -23,7 +23,8 @@ Upload PDFs and scans, then ask questions with page-level citations, extract val
 | **Timeline** *(new)* | Dated events from one or more documents on a single chronological timeline (regex finds dates; the model titles and categorises them); each event links to its page. |
 | **Command palette** *(new)* | `Ctrl/⌘+K`: jump anywhere, open a document, search or ask. |
 | **Accounts** | Argon2id passwords, TOTP two-factor with recovery codes, device management, CSRF protection, rate limiting, per-user storage quota, password reset by email. |
-| **Settings** | Light/dark theme, accent colour, density, citation style, answer mode, auto-delete, notifications — saved per account. Administrators also get a **Model & GPU** panel with live VRAM. |
+| **Settings** | Next to the theme and notification controls in the top bar: appearance, citation style, answer mode, auto-delete, notifications — saved per account. Administrators also get an **AI model** panel: pick the local model or Ollama, load/unload it, run a real vision self-test and watch live VRAM. |
+| **Live processing** | Uploads stream to disk as a raw body (instant, rejected early if too large). Each document shows its real stage — reading pages, embedding, saving index, ready — with a progress bar, while AI enrichment (summary, figures) finishes in the background without blocking use. |
 
 ## Architecture
 
@@ -36,7 +37,7 @@ flowchart LR
   API --> PARSE[PyMuPDF layout parser<br/>tables · figures · OCR]
   RAG --> ENG
   PARSE -- scanned pages --> OCR[RapidOCR → VLM]
-  API --> ENG[Qwen3-VL engine<br/>4-bit NF4 · priority queue]
+  API --> ENG[Model facade<br/>local 4-bit NF4 engine or Ollama<br/>priority queue · one backend on the GPU]
 ```
 
 ```
@@ -46,7 +47,9 @@ backend/app/
   routes_documents.py     upload, pages, figures, overview, report, privacy
   routes_ai.py            ask, extract, compare, search
   engine.py               local Qwen3-VL inference (quantization, scheduling, OOM recovery)
-  llm.py                  model facade: local engine or any OpenAI-compatible server; JSON helpers
+  llm.py                  model facade: exactly one active backend (local engine or Ollama), switching, health, JSON helpers
+  ollama.py               Ollama client: health, model list/ps, chat, unload
+  gpu.py · downloader.py  NVML GPU memory · resumable model download
   parser.py · ocr.py      layout-aware parsing, tables, figures, OCR chain
   embeddings.py · retrieval.py · store.py   embeddings, BM25/FAISS/RRF, document store
   qa.py · insights.py · extract.py · compare.py · visual.py · privacy.py · report.py · verify.py · timeline.py
@@ -72,22 +75,37 @@ Qwen3-VL-8B in bf16 needs ~17 GB. DocMind picks the mode from the free VRAM at l
 - One generation at a time, with a **priority gate**: interactive questions overtake queued background work (indexing, figure analysis).
 - JSON replies are forced by pre-filling `{`; malformed JSON is retried once.
 - CUDA out-of-memory is caught, the cache cleared and the request retried with smaller images.
-- Lazy load (or `DOCMIND_PRELOAD=1`), optional idle unload (`DOCMIND_IDLE_UNLOAD_S`), live VRAM and tokens/s in **Settings → Model & GPU**.
-- Embeddings (BGE-small) run on the CPU so they never compete for VRAM.
+- Lazy load (or `DOCMIND_PRELOAD=1`), optional idle unload (`DOCMIND_IDLE_UNLOAD_S`), live VRAM and tokens/s in **Settings → AI model**.
+- **Only one backend holds the GPU.** Switching to Ollama unloads the local model first; switching back asks Ollama to release its VRAM (`keep_alive: 0`) before loading. A broken target never replaces a working backend.
+- Status is real: weights on disk, GPU memory via NVML, Ollama's `/api/version`, `/api/tags`, `/api/ps`. Unavailable, unreachable, still-downloading and timed-out models are reported as such and features fall back to extractive mode instead of hanging.
+- Embeddings (BGE-small) use ~0.4 GB of VRAM when more than 1.5 GB is free, else the CPU.
 
 ### Measured on an RTX 4070 (12 GB)
 
 | | |
 |---|---|
+| Upload of a document | instant (streamed to disk; indexing runs in the background) |
+| 23-page paper, parse + OCR + embed | 21.6 s (was 29.5 s) |
+| Multi-page TIFF scan | 8.7 s (was 23.8 s) |
 | Model load (4-bit NF4, weights on SSD) | 8–18 s |
-| VRAM, model loaded | 7.5 GiB (≈ 9–9.6 GiB total during heavy use, incl. KV cache and the desktop) |
-| Generation speed | 30–40 tokens/s |
+| VRAM, local model loaded | 8.7 GB total incl. KV cache and the desktop; Ollama `qwen3-vl:8b` (Q4_K_M) ≈ 9.3 GB |
+| Generation speed | local 4-bit: 30–40 tokens/s · Ollama: ≈ 80 tokens/s |
 | Question over a document (text + page images) | 3–4 s |
 | Whole-document AI overview | ≈ 20 s |
 | 40-page document, fully indexed and AI-enriched | 97 s |
 | 6 concurrent questions during indexing | all answered, no errors, peak 9.6 GB |
 
-`scripts/live_check.py` produces these numbers on your own machine.
+`scripts/live_check.py` produces these numbers on your own machine. The same 32 end-to-end checks pass with the local backend and with Ollama, both on the host and inside Docker.
+
+## Choosing the model backend
+
+| | Local (default) | Ollama |
+|---|---|---|
+| Runs | Hugging Face transformers in the API process, 4-bit NF4 on a 12 GB GPU | your Ollama server (`ollama pull qwen3-vl:8b`) |
+| Speed | 30–40 tokens/s | ≈ 80 tokens/s |
+| Set with | `DOCMIND_BACKEND=local` | `DOCMIND_BACKEND=ollama`, `DOCMIND_OLLAMA_URL`, `DOCMIND_OLLAMA_MODEL` |
+
+Administrators can switch at any time in **Settings → AI model**; the choice is saved. Inside Docker, `DOCMIND_OLLAMA_URL` defaults to `http://host.docker.internal:11434`. Ollama listens on 127.0.0.1 only, which containers cannot reach, so either start it with `OLLAMA_HOST=0.0.0.0` or run `docker compose --profile ollama up -d`, which adds a small relay on the Docker bridge (not the LAN).
 
 ## Quick start
 
@@ -99,7 +117,7 @@ Requires Docker and the NVIDIA Container Toolkit.
 docker compose up --build      # http://localhost:3000
 ```
 
-The first start downloads the model (~17 GB) into the `docmind-models` volume; accounts and documents live in `docmind-data`. The first account you create becomes the administrator. API docs: `http://localhost:3000/api/docs`.
+The first start downloads the model (~17 GB) into the `docmind-models` volume (or into `DOCMIND_MODELS_DIR`, e.g. `~/.cache/huggingface` in a `.env` file, to reuse weights you already have); accounts and documents live in `docmind-data`. The first account you create becomes the administrator. API docs: `http://localhost:3000/api/docs`.
 
 No GPU? Remove the `deploy` block and set `DOCMIND_LLM_DISABLE=1` (extractive mode) or `DOCMIND_DEVICE=cpu` (very slow).
 
@@ -125,7 +143,7 @@ Without a GPU or model, everything still works in **extractive mode**: layout pa
   pip download -r requirements.txt -d wheelhouse
   docker buildx build --build-context wheels=./wheelhouse -t docmind:latest .
   ```
-- **Reuse weights you already downloaded** instead of fetching 17 GB into the Docker volume: mount your cache, e.g. add `- ~/.cache/huggingface:/models` to the service's `volumes`.
+- **Reuse weights you already downloaded** instead of fetching 17 GB into the Docker volume: put `DOCMIND_MODELS_DIR=/home/you/.cache/huggingface` in a `.env` file next to `docker-compose.yml`.
 
 ## Configuration
 
@@ -136,7 +154,10 @@ Without a GPU or model, everything still works in **extractive mode**: layout pa
 | `DOCMIND_MAX_IMAGE_TOKENS` / `_MAX_IMAGES` / `_MAX_INPUT_TOKENS` | VRAM and latency budget per request |
 | `DOCMIND_PRELOAD`, `DOCMIND_IDLE_UNLOAD_S`, `DOCMIND_DEVICE` | Load at startup · free GPU when idle · `auto`/`cuda`/`cpu` |
 | `DOCMIND_LLM_DISABLE=1` | Never load a model |
-| `DOCMIND_LLM_BASE_URL`, `_MODEL`, `_API_KEY` | Use a remote OpenAI-compatible server instead (vLLM, Ollama, …) |
+| `DOCMIND_BACKEND` | `local` (transformers) · `ollama` |
+| `DOCMIND_OLLAMA_URL`, `_OLLAMA_MODEL`, `_OLLAMA_KEEP_ALIVE`, `_OLLAMA_NUM_CTX` | Ollama endpoint · model (empty = first installed vision model) · how long it stays in VRAM (default `10m`) · context size |
+| `DOCMIND_AUTO_DOWNLOAD` | Fetch missing model weights in the background at startup (default on) |
+| `DOCMIND_LLM_TIMEOUT` | Seconds a single model call may take (default 300) |
 | `DOCMIND_EMBED_MODEL` | Sentence-transformers id, or `hashing` (no download) |
 | `DOCMIND_OCR_ENGINE` | `auto` (RapidOCR → VLM on low confidence) · `rapidocr` · `vlm` |
 | `DOCMIND_DATA`, `HF_HOME` | Data folder · model cache |
@@ -148,7 +169,7 @@ Without a GPU or model, everything still works in **extractive mode**: layout pa
 | `DOCMIND_SECRET_KEY` | Fernet key for authenticator secrets (else generated into `DATA/.secret_key`) |
 | `DOCMIND_API_DOCS=0` | Hide `/api/docs` |
 
-**Upgrading from v1:** a stored Ollama endpoint in `settings.json` is removed on startup (the original is kept as `settings.v1.json`), so the local model is used. Other settings, accounts and documents are untouched. Documents indexed with the old hashing embeddings are re-embedded automatically on first use.
+**Upgrading from v1:** an Ollama endpoint stored in `settings.json` is migrated to the Ollama backend settings (the original is kept as `settings.v1.json`); other generic OpenAI-compatible endpoints are dropped and the local model is used. Accounts and documents are untouched. Documents indexed with the old hashing embeddings are re-embedded automatically on first use.
 
 ## Security notes
 
