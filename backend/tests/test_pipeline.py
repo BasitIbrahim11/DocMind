@@ -219,13 +219,13 @@ def test_documents_indexed_before_the_embedder_arrived_are_rebuilt_transparently
 
 def test_indexing_analyses_only_the_largest_figures_with_the_quick_prompt(monkeypatch):
     calls = []
-    monkeypatch.setattr(visual, "analyze", lambda doc_id, src, fig, force=False, depth="full": (calls.append((fig["index"], depth)), {"summary": f"fig {fig['index']}"})[1])
+    monkeypatch.setattr(visual, "analyze", lambda doc_id, src, fig, force=False, depth=None: (calls.append((fig["index"], depth)), {"summary": f"fig {fig['index']}"})[1])
     chunks = [{"kind": "figure", "page": 1, "text": f"cap {i}", "bbox": [0, 0, 100 + i * 10, 100 + i * 10], "fig_idx": i} for i in range(12)]
     chunks.append({"kind": "figure", "page": 1, "text": "icon", "bbox": [0, 0, 20, 20], "fig_idx": 99})  # decorative: ignored
     chunks.append({"kind": "text", "page": 1, "text": "body", "bbox": None})
     seen = []
     visual.enrich_chunks("d", "s.pdf", chunks, progress=lambda i, n: seen.append((i, n)))
-    assert [i for i, _ in calls] == [11, 10, 9, 8, 7, 6, 5, 4] and {d for _, d in calls} == {"quick"}  # biggest first, at most 8
+    assert [i for i, _ in calls] == [11, 10, 9, 8, 7, 6, 5, 4] and {d for _, d in calls} == {"short"}  # biggest first, at most 8
     assert chunks[11]["text"] == "fig 11" and chunks[0]["text"] == "cap 0" and chunks[12]["text"] == "icon" and seen[-1] == (8, 8)
 
 

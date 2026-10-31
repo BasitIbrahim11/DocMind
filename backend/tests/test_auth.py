@@ -530,9 +530,9 @@ def test_user_preferences():
     h = {"X-CSRF-Token": c.get("/api/auth/me").json()["csrf"]}
     p = c.get("/api/prefs").json()
     assert p == prefs.DEFAULTS  # a new account starts with the defaults
-    r = c.put("/api/prefs", json={"landing": "ask", "accent": "pink", "detail": 2, "density": "compact",
+    r = c.put("/api/prefs", json={"landing": "ask", "accent": "pink", "answer_length": "detailed", "density": "compact",
                                   "theme": "system", "doc_view": 5, "evil": 1, "show_activity": "yes"}, headers=h).json()
-    assert r["landing"] == "ask" and r["accent"] == "pink" and r["detail"] == 2 and r["density"] == "compact"
+    assert r["landing"] == "ask" and r["accent"] == "pink" and r["answer_length"] == "detailed" and r["density"] == "compact"
     assert r["theme"] == "light" and r["doc_view"] == "grid" and r["show_activity"] is True and "evil" not in r  # bad values are ignored
     assert c.get("/api/prefs").json()["landing"] == "ask"  # persisted
     other = new_client()
@@ -540,9 +540,9 @@ def test_user_preferences():
     assert other.get("/api/prefs").json()["landing"] == "dashboard"  # per account
     assert new_client().get("/api/prefs").status_code == 401
 
-    # answer style reaches the prompt hint
-    assert "brief" in prefs.style_hint({**prefs.DEFAULTS, "answer_mode": "concise"})
-    assert prefs.style_hint(prefs.DEFAULTS) == ""
+    # preferences saved before answer lengths existed keep their meaning
+    assert prefs.clean({"detail": 0})["answer_length"] == "short" and prefs.clean({"detail": 2})["answer_length"] == "detailed"
+    assert prefs.clean({"answer_length": "huge"})["answer_length"] == "balanced"
 
     # history off: no activity is recorded
     c.put("/api/prefs", json={"store_history": False}, headers=h)

@@ -3,6 +3,7 @@ import json
 
 import pytest
 
+from test_evidence import _text_in
 from app import llm, timeline, verify
 from conftest import make_pdf
 
@@ -47,7 +48,10 @@ def test_verification_without_a_model_uses_numbers_and_keywords(client, hist):
     assert by["The company was founded on March 3, 2021."]["verdict"] in ("supported", "partially_supported")
     assert by["Revenue passed $900 million in 2022."]["verdict"] in ("contradicted", "not_found")
     assert by["The CEO lives on the moon."]["verdict"] == "not_found"
-    assert r["summary"]["not_found"] >= 1 and by["The company was founded on March 3, 2021."]["sources"][0]["page"] == 1
+    assert r["summary"]["not_found"] >= 1
+    ok = by["The company was founded on March 3, 2021."]["evidence"]
+    assert ok and ok[0]["page"] == 1 and ok[0]["boxes"] and ok[0]["role"] == "supporting"
+    assert by["The CEO lives on the moon."]["evidence"] == [] and by["The CEO lives on the moon."]["quotes"] == []  # nothing supports it: no evidence button
 
 
 def test_verify_validates_input_and_ownership(client, other_client, hist):
@@ -77,9 +81,13 @@ def test_model_verdicts_need_quotes_that_really_exist(client, hist, fake_model):
     by = {x["claim"]: x for x in r["results"]}
     assert all(x["method"] == "ai" for x in r["results"])
     assert by["Annual revenue passed $100 million."]["verdict"] == "supported" and by["Annual revenue passed $100 million."]["quotes"]
+    sup = by["Annual revenue passed $100 million."]["evidence"][0]
+    assert sup["role"] == "supporting" and sup["boxes"] and "revenue" in _text_in(hist["id"], sup["page"], sup["boxes"][0])
     assert by["The company was founded in 2020."]["verdict"] == "contradicted"
+    con = by["The company was founded in 2020."]["evidence"][0]
+    assert con["role"] == "contradicting" and con["boxes"] and "2021" in " ".join(_text_in(hist["id"], con["page"], b) for b in con["boxes"])
     moon = by["The CEO lives on the moon."]
-    assert moon["quotes"] == [] and moon["verdict"] == "partially_supported"  # the invented quote is dropped, so "supported" is downgraded
+    assert moon["quotes"] == [] and moon["evidence"] == [] and moon["verdict"] == "not_found"  # the invented quote is dropped: insufficient evidence
 
 
 def test_model_timeline_ignores_invented_line_numbers(client, hist, fake_model):

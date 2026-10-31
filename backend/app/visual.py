@@ -31,6 +31,20 @@ Reply as JSON with keys: "type" (bar chart | line chart | pie chart | scatter | 
 "trend" (one short sentence or null)."""
 
 
+BALANCED_PROMPT = """Analyze this figure from a document (caption: "{caption}"). Context from the page:
+{context}
+
+Numbers printed on the chart (value labels, the "Chart labels" in the context) are authoritative - copy them exactly.
+Reply as JSON with keys: "type" (bar chart | line chart | pie chart | scatter | table image | diagram | screenshot | photo | map | other),
+"title", "description" (3-4 sentences: what it shows and why it matters in the document),
+"series": [{{"name": str, "points": [{{"label": str, "value": number}}]}}] (the values you can read, else []),
+"trend" (one or two sentences), "key_insights": [2-3 short strings]."""
+
+# analysis depth -> (prompt, token budget). Short is what indexing runs; detailed adds step-by-step reasoning, anomalies and relevance.
+DEPTHS = {"short": (QUICK_PROMPT, 500), "balanced": (BALANCED_PROMPT, 1000), "detailed": (PROMPT, 1800)}
+_LEGACY_DEPTH = {"quick": "short", "full": "detailed", None: "detailed"}  # analyses saved before the three depths existed
+
+
 def _dir(doc_id):
     return config.DATA_DIR / doc_id
 
@@ -93,22 +107,31 @@ def compose(res: dict) -> str:
 
 def cached(doc_id: str, page: int, idx: int) -> dict | None:
     f = _dir(doc_id) / "visuals" / f"{page}_{idx}.json"
-    return json.loads(f.read_text()) if f.exists() else None
+    if not f.exists():
+        return None
+    res = json.loads(f.read_text())
+    if res.get("method") == "vlm":
+        res["depth"] = _LEGACY_DEPTH.get(res.get("depth"), res.get("depth"))
+    return res
 
 
-def analyze(doc_id: str, source: str, fig: dict, force: bool = False, depth: str = "full") -> dict:
-    """depth "quick" is a short description + values (about 4x faster, used while indexing); "full" adds step-by-step
-    reasoning, insights and anomalies (used when the user asks for it). A cached analysis is reused unless `force`."""
+def analyze(doc_id: str, source: str, fig: dict, force: bool = False, depth: str | None = None) -> dict:
+    """Reads a figure with the vision model at one of three depths (see DEPTHS). A saved analysis is reused unless `force`, or
+    unless a specific `depth` is asked for and the saved one was made at another; depth=None accepts whatever is saved
+    (and runs a short analysis when nothing is)."""
+    if depth is not None and depth not in DEPTHS:
+        raise ValueError("depth must be short, balanced or detailed")
     if not force:
         c = cached(doc_id, fig["page"], fig["index"])
-        if c and (c["method"] == "vlm" or not llm.available()):
+        if c and (c["method"] == "vlm" or not llm.available()) and (depth is None or c.get("depth") == depth or c["method"] != "vlm"):
             return c
+    depth = depth or "short"
     png = crop_png(doc_id, source, fig["page"], fig["bbox"])
     res = {"page": fig["page"], "index": fig["index"], "bbox": fig["bbox"], "caption": fig["caption"], "method": "basic"}
     if llm.available():
         from . import store
         ctx = store.page_text(doc_id, fig["page"])[:1800]
-        prompt, budget = (QUICK_PROMPT, 500) if depth == "quick" else (PROMPT, 1800)
+        prompt, budget = DEPTHS[depth]
         data = llm.chat_json(prompt.format(caption=fig["caption"][:200], context=ctx), images=[png], max_tokens=budget)
         if data:
             res.update(data)
@@ -138,7 +161,7 @@ def enrich_chunks(doc_id: str, source: str, chunks: list[dict], limit: int = 8, 
         try:
             res = analyze(doc_id, source, {"page": c["page"], "index": c.get("fig_idx", 0), "bbox": c["bbox"],
                                            "caption": c["text"] if not c["text"].startswith("[Figure") else "",
-                                           "vector": False}, depth="quick")
+                                           "vector": False}, depth="short")
             if res.get("summary"):
                 c["text"] = res["summary"]
         except Exception:

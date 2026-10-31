@@ -1,6 +1,7 @@
 """Document library: upload, listing, page images, figures, overview, report and privacy endpoints."""
 import re
 import uuid
+from typing import Literal
 from pathlib import Path
 from urllib.parse import unquote
 
@@ -18,6 +19,10 @@ router = APIRouter(prefix="/api/documents")
 
 class VisualAskReq(BaseModel):
     question: str = Field(min_length=1, max_length=4000)
+
+
+class AnalyzeReq(BaseModel):
+    depth: Literal["short", "balanced", "detailed"] = "balanced"
 
 
 class RedactReq(BaseModel):
@@ -125,8 +130,16 @@ def overview(doc_id: str, refresh: bool = False, user: dict = Depends(current_us
     own(doc_id, user)
     _ready(doc_id)
     if not prefs.get(user["id"])["ai_summaries"]:  # AI summaries turned off in Settings
-        return insights.basic(doc_id, refresh)
-    return insights.get(doc_id, refresh)
+        return insights.with_evidence(doc_id, insights.basic(doc_id, refresh))
+    return insights.with_evidence(doc_id, insights.get(doc_id, refresh))
+
+
+@router.get("/{doc_id}/summary")
+def summary(doc_id: str, length: Literal["short", "balanced", "detailed"] = "balanced", refresh: bool = False, user: dict = Depends(ai_user)):
+    """The executive summary at the chosen length, each sentence linked to the passage it was written from."""
+    own(doc_id, user)
+    _ready(doc_id)
+    return insights.summary(doc_id, length, prefs.get(user["id"])["ai_summaries"], refresh)
 
 
 @router.get("/{doc_id}/report")
@@ -165,9 +178,10 @@ def visual_image(doc_id: str, page: int, idx: int, user: dict = Depends(current_
 
 
 @router.post("/{doc_id}/visuals/{page}/{idx}/analyze")
-def visual_analyze(doc_id: str, page: int, idx: int, user: dict = Depends(heavy_user)):
+def visual_analyze(doc_id: str, page: int, idx: int, req: AnalyzeReq | None = None, user: dict = Depends(heavy_user)):
+    """Analyses the figure at the requested depth (short · balanced · detailed)."""
     src, f = _fig(doc_id, page, idx, user)
-    res = visual.analyze(doc_id, src, f, force=True)
+    res = visual.analyze(doc_id, src, f, force=True, depth=(req or AnalyzeReq()).depth)
     auth.log_event(user["id"], "figures", "Figure analysed", f"Page {page}")
     return res
 

@@ -1,5 +1,6 @@
 """Layout-aware document parsing with PyMuPDF (+ OCR for scanned pages)."""
 import concurrent.futures as cf
+import json
 import multiprocessing as mp
 import os
 import statistics
@@ -197,10 +198,14 @@ def _page_job(path: str, i: int, pages_dir: str, dpi: int, ocr_mode: str) -> dic
         doc = _open_docs[path] = fitz.open(path)
     page = doc[i]
     els, stats = parse_page(page)
-    png = page.get_pixmap(dpi=dpi).tobytes("png")
+    pix = page.get_pixmap(dpi=dpi)
+    png = pix.tobytes("png")
     Path(pages_dir, f"{i + 1}.png").write_bytes(png)
     text_len = sum(len(e["text"]) for e in els if e["kind"] in ("paragraph", "heading"))
     first = ocr.rapid(png) if text_len < 40 and ocr_mode != "vlm" else None  # scanned / image-only page
+    if first is not None:  # where each recognised line sits (page points), for evidence highlighting
+        k = page.rect.width / pix.width
+        Path(pages_dir, f"{i + 1}.ocr.json").write_text(json.dumps([{"text": t, "box": [round(v * k, 1) for v in b]} for t, b in first[2]]))
     return {"i": i, "elements": els, "stats": stats, "text_len": text_len, "ocr": first, "width": page.rect.width, "height": page.rect.height}
 
 

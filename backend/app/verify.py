@@ -2,7 +2,7 @@
 Every quote is re-checked against the document text, so the model cannot cite words that aren't there."""
 import re
 
-from . import config, embeddings, llm, qa, store
+from . import config, embeddings, evidence, llm, qa, store
 
 VERDICTS = ("supported", "partially_supported", "contradicted", "not_found")
 SYSTEM = ("You are a meticulous fact-checker. Judge the CLAIM only against the EVIDENCE excerpts. "
@@ -43,6 +43,20 @@ def _norm(s: str) -> str:
     return re.sub(r"\s+", " ", s).strip().lower()
 
 
+def _evidence(hits: list[dict], quotes: list[str], role: str) -> list[dict]:
+    """Each quote that really appears in a retrieved passage, with the page boxes where it is printed. A claim that nothing supports
+    has no evidence at all."""
+    out = []
+    for q in quotes:
+        h = next((h for h in hits if _norm(q) and _norm(q) in _norm(h["text"])), None)
+        if not h:
+            continue
+        m = evidence.locate(h["doc_id"], h["page"], q)
+        out.append({"doc_id": h["doc_id"], "doc_name": h["doc_name"], "page": h["page"], "quote": q, "role": role,
+                    "boxes": m["boxes"] if m else []})
+    return out
+
+
 def verify_claim(claim: str, doc_ids: list[str]) -> dict:
     hits = qa._rerank(claim, store.retrieve(claim, doc_ids, 8))[:5]
     res, method = None, "heuristic"
@@ -52,15 +66,18 @@ def verify_claim(claim: str, doc_ids: list[str]) -> dict:
                              'Reply as JSON: {"verdict": "supported|partially_supported|contradicted|not_found", "explanation": str, '
                              '"quotes": [exact short quotes from the evidence], "pages": [int]}', SYSTEM, max_tokens=700)
         if data and data.get("verdict") in VERDICTS:
-            corpus = _norm(" ".join(h["text"] for h in hits))
-            quotes = [q for q in llm.as_list(data.get("quotes"), 3) if _norm(q) and _norm(q) in corpus]  # drop invented quotes
+            quotes = [q for q in llm.as_list(data.get("quotes"), 3) if any(_norm(q) and _norm(q) in _norm(h["text"]) for h in hits)]  # drop invented quotes
             res = {"verdict": data["verdict"], "explanation": str(data.get("explanation", ""))[:500], "quotes": quotes}
-            if data["verdict"] in ("supported", "contradicted") and not quotes:  # a strong verdict needs evidence that really exists
-                res["verdict"] = "partially_supported" if data["verdict"] == "supported" else "not_found"
-                res["explanation"] += " (No verifiable quote was returned, so the verdict was downgraded.)"
+            if data["verdict"] != "not_found" and not quotes:  # a verdict needs evidence that really exists
+                res["verdict"] = "not_found"
+                res["explanation"] += " (No verifiable quote was returned, so this is reported as insufficient evidence.)"
             method = "ai"
     res = res or _heuristic(claim, hits)
-    return {"claim": claim, **res, "method": method, "sources": qa._sources(hits[:3])}
+    if res["verdict"] == "not_found":
+        res["quotes"] = []  # nothing supports it, so nothing is shown as evidence
+    role = {"supported": "supporting", "partially_supported": "supporting", "contradicted": "contradicting" if method == "ai" else "closest"}.get(res["verdict"])
+    ev = _evidence(hits, res["quotes"], role) if role else []
+    return {"claim": claim, **res, "method": method, "evidence": ev}
 
 
 def verify(text: str, doc_ids: list[str]) -> dict:

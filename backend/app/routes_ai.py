@@ -1,4 +1,6 @@
 """Model-backed endpoints: Q&A, extraction, comparison, search, claim verification and timelines."""
+from typing import Literal
+
 from fastapi import APIRouter, Depends, HTTPException
 from pydantic import BaseModel, Field
 
@@ -14,6 +16,7 @@ class AskReq(BaseModel):
     doc_ids: list[str] = Field(max_length=50)
     top_k: int = Field(6, ge=1, le=20)
     history: list[dict] | None = None
+    length: Literal["short", "balanced", "detailed"] | None = None  # default: the user's saved answer length
 
 
 class CompareReq(BaseModel):
@@ -24,6 +27,7 @@ class CompareReq(BaseModel):
 class CompareAskReq(CompareReq):
     question: str = Field(min_length=1, max_length=4000)
     history: list[dict] | None = None
+    length: Literal["short", "balanced", "detailed"] | None = None
 
 
 class ExtractReq(BaseModel):
@@ -46,8 +50,7 @@ def ask(req: AskReq, user: dict = Depends(ai_user)):
     for d in req.doc_ids:
         own(d, user)
     p = prefs.get(user["id"])
-    res = qa.ask(req.question, req.doc_ids, req.top_k, history(req.history), prefs.style_hint(p),
-                 steps=p["answer_mode"] == "analytical", followups=p["followups"])
+    res = qa.ask(req.question, req.doc_ids, req.top_k, history(req.history), req.length or p["answer_length"], followups=p["followups"])
     auth.log_event(user["id"], "ask", "Q&A session", f"“{req.question[:80]}”")
     return res
 
@@ -83,7 +86,7 @@ def compare(req: CompareReq, user: dict = Depends(heavy_user)):
 def compare_ask(req: CompareAskReq, user: dict = Depends(ai_user)):
     own(req.a, user), own(req.b, user)
     try:
-        return cmp.ask(req.a, req.b, req.question, history(req.history))
+        return cmp.ask(req.a, req.b, req.question, history(req.history), req.length or prefs.get(user["id"])["answer_length"])
     except KeyError:
         raise HTTPException(404, "Document not ready")
 

@@ -3,7 +3,7 @@ import json
 import re
 from collections import Counter
 
-from . import config, embeddings, llm, store
+from . import config, embeddings, evidence, llm, store
 
 TYPES = [("invoice", r"\binvoice\b|amount due|bill to|subtotal"),
          ("financial report", r"revenue|net income|fiscal|balance sheet|ebitda|earnings"),
@@ -177,3 +177,61 @@ def context_for(doc_id: str, max_chars: int = 6000) -> str:
         parts.append("Outline: " + " | ".join(f"p{o['page']} {o['title']}" for o in ov["outline"][:40]))
     parts.append("Page summaries:\n" + "\n".join(f"p{k}: {v}" for k, v in ov["page_summaries"].items()))
     return "\n".join(parts)[:max_chars]
+
+
+# ---------------------------------------------------------------- executive summary at three lengths
+
+SUMMARY = {
+    "short": ("Write a 2-3 sentence executive summary (at most 60 words): what the document is and its single most important finding. "
+              "No headings, no bullets.", 300),
+    "detailed": ("Write a detailed executive summary of 300-450 words in markdown: an overview paragraph, then short sections "
+                 "'Key findings', 'Figures and metrics', 'Risks and gaps' and 'Conclusion' with bullet points. Include the concrete numbers, "
+                 "dates and names, and cite the page after each claim like (p.3).", 1400),
+}
+
+
+def _extractive_summary(texts: list[str], n: int) -> str:
+    sents = [(pi, s) for pi, t in enumerate(texts) for s in _sentences(t)]
+    freq = Counter(w for _, s in sents for w in embeddings.keywords(s) if len(w) > 3)
+    ranked = sorted(range(len(sents)), key=lambda i: -sum(freq.get(w, 0) for w in embeddings.keywords(sents[i][1])) / (1 + len(sents[i][1]) / 60))[:n]
+    return " ".join(sents[i][1] for i in sorted(ranked))
+
+
+def summary(doc_id: str, length: str = "balanced", ai: bool = True, refresh: bool = False) -> dict:
+    """The executive summary at one of three lengths, with the passages each sentence was written from. "balanced" is the
+    summary of the overview; the others are written on request and cached per length."""
+    length = length if length in ("short", "balanced", "detailed") else "balanced"
+    data = store.load(doc_id)
+    texts = [store.page_text(doc_id, i + 1) for i in range(len(data["pages"]))]
+    res = None
+    if length == "balanced":
+        ov = get(doc_id, refresh) if ai else basic(doc_id, refresh)
+        res = {"summary": ov.get("summary") or "", "method": ov.get("summary_method", "extractive")}
+    else:
+        f = config.DATA_DIR / doc_id / f"summary_{length}.json"
+        try:
+            res = None if (refresh or not ai) else json.loads(f.read_text())
+        except (OSError, ValueError):
+            res = None
+        if res is None and ai and llm.available():
+            rule, budget = SUMMARY[length]
+            body = "\n\n".join(f"[page {n + 1}]\n{_flat(t, 1600)}" for n, t in enumerate(texts))[:14000]
+            text = llm.chat(f"Document overview:\n{context_for(doc_id, 3000)}\n\nDocument text:\n{body}\n\n{rule}", max_tokens=budget)
+            if text:
+                res = {"summary": text.strip(), "method": "ai"}
+                f.write_text(json.dumps(res))
+        if res is None:
+            res = {"summary": _extractive_summary(texts, 2 if length == "short" else 8), "method": "extractive"}
+    pages = [(doc_id, p) for p in range(1, len(texts) + 1)]
+    ev = evidence.attribute(res["summary"], pages, limit=10) if res["summary"] else []
+    return {"length": length, **res, "words": len(res["summary"].split()),
+            "evidence": [{"page": m["page"], "boxes": m["boxes"], "sentence": m["sentence"]} for m in ev]}
+
+
+def with_evidence(doc_id: str, ov: dict) -> dict:
+    """The overview with the printed location of each key metric (a copy; nothing is stored)."""
+    metrics = []
+    for m in ov.get("key_metrics") or []:
+        hit = evidence.locate_value(doc_id, m.get("value"), [m.get("page") or 1], evidence.tokens(str(m.get("name", "")))) if isinstance(m, dict) else None
+        metrics.append({**m, "boxes": hit["boxes"] if hit else []})
+    return {**ov, "key_metrics": metrics}

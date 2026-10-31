@@ -4,7 +4,7 @@ from datetime import date, datetime
 
 from pydantic import BaseModel, field_validator
 
-from . import llm, store
+from . import evidence, llm, store
 
 # template -> (label, instruction naming the keys to extract)
 TEMPLATES: dict[str, tuple[str, str]] = {
@@ -197,6 +197,7 @@ def extract(doc_id: str, pages: list[int] | None = None, schema: dict[str, str] 
            "reasoning": llm.as_list(res.get("reasoning")), "document_type": res.get("document_type"),
            "field_confidence": res.get("field_confidence") if isinstance(res.get("field_confidence"), dict) else {},
            "field_pages": res.get("field_pages") if isinstance(res.get("field_pages"), dict) else {}}
+    out["evidence"] = evidence.for_fields(doc_id, raw, out["field_pages"], nums)
     if method == "heuristic":
         out["notes"] = ("The AI model is unavailable, so fields were found by pattern matching only."
                         if template in (None, "invoice") or schema else "This template needs the AI model; pattern matching only handles invoices.")
